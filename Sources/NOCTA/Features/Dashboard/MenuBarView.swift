@@ -7,48 +7,22 @@ struct MenuBarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "waveform")
-                    .foregroundStyle(.purple)
-
-                Text("NOCTA")
-                    .font(.system(size: 11, weight: .bold))
-                    .tracking(2)
-            }
-
-            Text(appState.currentTrack)
-                .font(.system(size: 14, weight: .semibold))
-
-            Text(appState.currentArtist)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-
+            Label("NOCTA", systemImage: "waveform")
+                .font(.system(size: 11, weight: .bold)).tracking(2)
+            Text(appState.currentTrack.title).font(.system(size: 14, weight: .semibold))
+            Text(appState.currentTrack.artist).font(.system(size: 11)).foregroundStyle(.secondary)
+            HStack {
+                Button { appState.previousTrack() } label: { Image(systemName: "backward.fill") }
+                Button { appState.togglePlayback() } label: { Image(systemName: appState.isPlaying ? "pause.fill" : "play.fill") }
+                Button { appState.nextTrack() } label: { Image(systemName: "forward.fill") }
+            }.buttonStyle(.bordered)
             Divider()
-
-            Button("Open Control Mode") {
-                overlayController.showControl()
-                appState.overlayEnabled = true
-            }
-
-            Button("Open Minimal Mode") {
-                overlayController.showMinimal()
-                appState.overlayEnabled = true
-            }
-
-            Button("Hide Lyrics Overlay") {
-                overlayController.hide()
-                appState.overlayEnabled = false
-            }
-
+            Button("Open Control Mode") { overlayController.showControl() }
+            Button("Open Minimal Mode") { overlayController.showMinimal() }
+            Button("Hide Lyrics Overlay") { overlayController.hide() }
             Divider()
-
-            SettingsLink {
-                Text("Settings…")
-            }
-
-            Button("Quit NOCTA") {
-                NSApplication.shared.terminate(nil)
-            }
+            SettingsLink { Text("Settings…") }
+            Button("Quit NOCTA") { NSApplication.shared.terminate(nil) }
         }
         .padding(12)
         .frame(width: 230)

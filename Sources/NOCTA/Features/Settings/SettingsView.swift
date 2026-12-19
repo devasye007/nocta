@@ -1,25 +1,69 @@
 import SwiftUI
 
 struct SettingsView: View {
-    @AppStorage("launchAtLogin") private var launchAtLogin = false
-    @AppStorage("overlayOpacity") private var overlayOpacity = 0.85
+    @EnvironmentObject private var appState: AppState
+    @AppStorage("nocta.launchAtLogin") private var launchAtLogin = false
+    @AppStorage("nocta.reduceMotion") private var reduceMotion = false
+
+    private let accents: [(String, String)] = [("Violet", "#A98BFF"), ("Rose", "#E58AA7"), ("Cyan", "#76CDE0"), ("Gold", "#D9B66F"), ("White", "#F2F0FA")]
 
     var body: some View {
         Form {
             Section("General") {
-                Toggle("Launch at login", isOn: $launchAtLogin)
-                Slider(value: $overlayOpacity, in: 0.2...1) {
-                    Text("Overlay opacity")
+                Toggle("Launch at login (configuration placeholder)", isOn: $launchAtLogin)
+                Toggle("Reduce motion", isOn: $reduceMotion)
+                    .onChange(of: reduceMotion) { _, value in appState.animationEnabled = !value }
+                Toggle("Show track information in Minimal Mode", isOn: $appState.showTrackInfo)
+            }
+            Section("Lyrics") {
+                Picker("Visual style", selection: $appState.selectedStyle) {
+                    Text("Kinetic").tag("Kinetic")
+                    Text("Ambient").tag("Ambient")
+                    Text("Focus").tag("Focus")
+                }
+                HStack {
+                    Text("Font size")
+                    Slider(value: $appState.lyricFontSize, in: 20...52, step: 1)
+                    Text("\(Int(appState.lyricFontSize)) pt").monospacedDigit().frame(width: 48)
+                }
+                Picker("Overlay position", selection: $appState.overlayPosition) {
+                    Text("Top").tag("Top")
+                    Text("Centre").tag("Centre")
+                    Text("Bottom").tag("Bottom")
+                }
+            }
+            Section("Appearance") {
+                Picker("Accent colour", selection: $appState.accentHex) {
+                    ForEach(accents, id: \.1) { Text($0.0).tag($0.1) }
+                }
+                HStack {
+                    Text("Panel opacity")
+                    Slider(value: $appState.overlayOpacity, in: 0.2...1)
+                    Text("\(Int(appState.overlayOpacity * 100))%").monospacedDigit().frame(width: 42)
                 }
             }
             Section("Integrations") {
-                LabeledContent("Apple Music", value: "Planned")
-                LabeledContent("Spotify", value: "Pending platform approval")
+                LabeledContent("Apple Music", value: "Not connected")
+                LabeledContent("Spotify", value: "Not connected")
                 LabeledContent("Lyrics provider", value: "Not connected")
+                Text("Service integrations are intentionally excluded from this build. NOCTA runs with its bundled demo library.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Button("Restore default preferences", role: .destructive) {
+                    appState.selectedStyle = "Kinetic"
+                    appState.lyricFontSize = 34
+                    appState.overlayOpacity = 0.88
+                    appState.accentHex = "#A98BFF"
+                    appState.animationEnabled = true
+                    appState.showTrackInfo = true
+                    appState.overlayPosition = "Bottom"
+                }
             }
         }
+        .formStyle(.grouped)
         .padding(20)
-        .frame(width: 440, height: 300)
+        .frame(maxWidth: 650, maxHeight: .infinity)
         .preferredColorScheme(.dark)
     }
 }

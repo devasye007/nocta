@@ -3,84 +3,55 @@ import SwiftUI
 
 @MainActor
 final class OverlayController: ObservableObject {
-    enum DisplayMode: String {
-        case minimal = "Minimal"
-        case control = "Control"
-    }
+    enum DisplayMode: String { case minimal = "Minimal", control = "Control" }
 
     @Published private(set) var mode: DisplayMode = .control
     @Published private(set) var isVisible = false
-
-    @Published var currentWordIndex = 1
-
-    let demoWords = ["Waiting", "in", "the", "car", "…"]
-    let demoTrack = "Midnight City"
-    let demoArtist = "M83"
-
+    private weak var appState: AppState?
     private var panel: NSPanel?
 
-    func show() {
-        show(mode: .control)
-    }
+    init(appState: AppState) { self.appState = appState }
 
-    func showMinimal() {
-        show(mode: .minimal)
-    }
-
-    func showControl() {
-        show(mode: .control)
-    }
+    func show() { show(mode: .control) }
+    func showMinimal() { show(mode: .minimal) }
+    func showControl() { show(mode: .control) }
 
     func show(mode newMode: DisplayMode) {
         mode = newMode
-
+        guard let appState else { return }
         if let panel {
             configure(panel)
             resize(panel)
             panel.orderFrontRegardless()
             isVisible = true
+            appState.overlayEnabled = true
             return
         }
-
-        let newPanel = NSPanel(
+        let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 680, height: 230),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
-
-        newPanel.contentView = NSHostingView(
-            rootView: LyricsOverlayView()
-                .environmentObject(self)
-        )
-
-        newPanel.isFloatingPanel = true
-        newPanel.level = .floating
-        newPanel.backgroundColor = .clear
-        newPanel.isOpaque = false
-        newPanel.hasShadow = false
-        newPanel.collectionBehavior = [
-            .canJoinAllSpaces,
-            .fullScreenAuxiliary
-        ]
-
-        configure(newPanel)
-        resize(newPanel)
-
-
+        panel.contentView = NSHostingView(rootView: LyricsOverlayView()
+            .environmentObject(appState)
+            .environmentObject(self))
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        configure(panel)
+        self.panel = panel
         if let screen = NSScreen.main {
             let frame = screen.visibleFrame
-            newPanel.setFrameOrigin(
-                NSPoint(
-                    x: frame.midX - 340,
-                    y: frame.minY + 100
-                )
-            )
+            panel.setFrameOrigin(NSPoint(x: frame.midX - 340, y: frame.minY + 100))
         }
-
-        panel = newPanel
-        newPanel.orderFrontRegardless()
+        resize(panel)
+        panel.orderFrontRegardless()
         isVisible = true
+        appState.overlayEnabled = true
     }
 
     private func configure(_ panel: NSPanel) {
@@ -89,23 +60,18 @@ final class OverlayController: ObservableObject {
     }
 
     private func resize(_ panel: NSPanel) {
-        let size: NSSize = mode == .minimal
-            ? NSSize(width: 680, height: 110)
-            : NSSize(width: 680, height: 230)
-
+        let size = mode == .minimal ? NSSize(width: 680, height: 120) : NSSize(width: 680, height: 230)
         var frame = panel.frame
         let centerX = frame.midX
         let topY = frame.maxY
-
         frame.size = size
-        frame.origin.x = centerX - size.width / 2
-        frame.origin.y = topY - size.height
-
+        frame.origin = NSPoint(x: centerX - size.width / 2, y: topY - size.height)
         panel.setFrame(frame, display: true, animate: true)
     }
 
     func hide() {
         panel?.orderOut(nil)
         isVisible = false
+        appState?.overlayEnabled = false
     }
 }
