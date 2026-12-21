@@ -1,0 +1,113 @@
+import Foundation
+
+enum PlayerApp: String, CaseIterable {
+    case spotify = "Spotify"
+    case appleMusic = "Music"
+}
+
+enum PlayerCommand {
+    case togglePlayPause, next, previous
+    case seek(TimeInterval)
+}
+
+struct LiveSnapshot {
+    let app: PlayerApp
+    let playback: PlaybackSnapshot
+}
+
+private enum ScriptRunner {
+    static func run(_ source: String) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+                process.arguments = ["-e", source]
+                let out = Pipe()
+                process.standardOutput = out
+                process.standardError = FileHandle.nullDevice
+                do {
+                    try process.run()
+                    let data = out.fileHandleForReading.readDataToEndOfFile()
+                    process.waitUntilExit()
+                    let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                    continuation.resume(returning: text)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+}
+
+struct SystemPlayer: MusicProvider {
+    let app: PlayerApp
+    var displayName: String { app == .spotify ? "Spotify" : "Apple Music" }
+
+    private var readScript: String {
+        let duration = app == .spotify ? "(duration of t)" : "(round ((duration of t) * 1000))"
+        let url = app == .spotify ? "(spotify url of t)" : "\"\""
+        let art = app == .spotify ? "(artwork url of t)" : "\"\""
+        return """
+        if application "\(app.rawValue)" is running then
+            try
+                tell application "\(app.rawValue)"
+                    set pstate to player state as text
+                    if pstate is "stopped" then return ""
+                    set t to current track
+                    return (name of t) & "|~|" & (artist of t) & "|~|" & (album of t) & "|~|" & (round ((player position) * 1000)) & "|~|" & \(duration) & "|~|" & pstate & "|~|" & \(url) & "|~|" & \(art)
+                end tell
+            on error
+                return ""
+            end try
+        end if
+        return ""
+        """
+    }
+
+    func currentPlayback() async throws -> PlaybackSnapshot? {
+        let output = try await ScriptRunner.run(readScript)
+        let parts = output.components(separatedBy: "|~|")
+        guard parts.count == 8,
+              let positionMs = Double(parts[3]),
+              let durationMs = Double(parts[4]) else { return nil }
+        return PlaybackSnapshot(
+            title: parts[0],
+            artist: parts[1],
+            album: parts[2].isEmpty ? nil : parts[2],
+            artworkURL: URL(string: parts[7]),
+            position: positionMs / 1000,
+            duration: durationMs / 1000,
+            isPlaying: parts[5] == "playing",
+            isSpeech: parts[6].hasPrefix("spotify:ad") || parts[6].hasPrefix("spotify:episode")
+        )
+    }
+
+    func send(_ command: PlayerCommand) async {
+        let body: String
+        switch command {
+        case .togglePlayPause: body = "playpause"
+        case .next: body = "next track"
+        case .previous: body = "previous track"
+        case .seek(let seconds): body = "set player position to \(String(format: "%.2f", seconds))"
+        }
+        _ = try? await ScriptRunner.run("tell application \"\(app.rawValue)\" to \(body)")
+    }
+}
+
+struct PlayerBridge {
+    /// Prefers an app that is playing; otherwise returns a paused one; nil if neither has a track.
+    func snapshot() async -> LiveSnapshot? {
+        var paused: LiveSnapshot?
+        for app in PlayerApp.allCases {
+            guard let playback = try? await SystemPlayer(app: app).currentPlayback() else { continue }
+            let live = LiveSnapshot(app: app, playback: playback)
+            if playback.isPlaying { return live }
+            if paused == nil { paused = live }
+        }
+        return paused
+    }
+
+    func send(_ command: PlayerCommand, to app: PlayerApp) async {
+        await SystemPlayer(app: app).send(command)
+    }
+}

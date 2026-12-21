@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct SettingsView: View {
@@ -17,9 +18,9 @@ struct SettingsView: View {
             }
             Section("Lyrics") {
                 Picker("Visual style", selection: $appState.selectedStyle) {
-                    Text("Kinetic").tag("Kinetic")
-                    Text("Ambient").tag("Ambient")
-                    Text("Focus").tag("Focus")
+                    ForEach(LyricStyle.allCases) { style in
+                        Text(style.rawValue).tag(style.rawValue)
+                    }
                 }
                 HStack {
                     Text("Font size")
@@ -31,8 +32,20 @@ struct SettingsView: View {
                     Text("Centre").tag("Centre")
                     Text("Bottom").tag("Bottom")
                 }
+                Picker("Display", selection: $appState.overlayDisplay) {
+                    Text("Main display").tag("main")
+                    ForEach(NSScreen.screens, id: \.noctaID) { screen in
+                        Text(screen.localizedName).tag(screen.noctaID)
+                    }
+                }
             }
             Section("Appearance") {
+                Picker("Typeface", selection: $appState.lyricTypeface) {
+                    ForEach(LyricTypeface.allCases) { face in
+                        Text(face.rawValue).font(face.font(size: 13, weight: .regular)).tag(face.rawValue)
+                    }
+                }
+                Toggle("Auto colours from album cover", isOn: $appState.matchAlbumColors)
                 Picker("Accent colour", selection: $appState.accentHex) {
                     ForEach(accents, id: \.1) { Text($0.0).tag($0.1) }
                 }
@@ -43,10 +56,10 @@ struct SettingsView: View {
                 }
             }
             Section("Integrations") {
-                LabeledContent("Apple Music", value: "Not connected")
-                LabeledContent("Spotify", value: "Not connected")
-                LabeledContent("Lyrics provider", value: "Not connected")
-                Text("Service integrations are intentionally excluded from this build. NOCTA runs with its bundled demo library.")
+                LabeledContent("Apple Music", value: "Detected automatically")
+                LabeledContent("Spotify", value: "Detected automatically")
+                LabeledContent("Lyrics provider", value: "LRCLIB")
+                Text("NOCTA follows whatever is playing in Spotify or Apple Music. With nothing playing, it uses its bundled demo library.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -58,10 +71,14 @@ struct SettingsView: View {
                     appState.animationEnabled = true
                     appState.showTrackInfo = true
                     appState.overlayPosition = "Bottom"
+                    appState.overlayDisplay = "main"
+                    appState.lyricTypeface = "Rounded"
+                    appState.matchAlbumColors = true
                 }
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
         .padding(20)
         .frame(maxWidth: 650, maxHeight: .infinity)
         .preferredColorScheme(.dark)

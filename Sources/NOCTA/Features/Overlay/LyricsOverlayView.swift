@@ -4,7 +4,7 @@ struct LyricsOverlayView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var overlay: OverlayController
 
-    private var accent: Color { Color(hex: appState.accentHex) }
+    private var accent: Color { appState.accent }
 
     var body: some View {
         Group {
@@ -14,38 +14,17 @@ struct LyricsOverlayView: View {
         .preferredColorScheme(.dark)
     }
 
+    @ViewBuilder
     private var lyricWords: some View {
         let words = appState.currentLine?.words ?? []
-        return HStack(spacing: 8) {
-            ForEach(Array(words.enumerated()), id: \.offset) { index, word in
-                Text(word.text)
-                    .font(.system(size: appState.lyricFontSize, weight: index == appState.currentWordIndex ? .bold : .medium, design: .rounded))
-                    .foregroundStyle(index == appState.currentWordIndex ? .white : .white.opacity(0.42))
-                    .shadow(color: index == appState.currentWordIndex ? accent.opacity(0.65) : .clear, radius: 13)
-                    .scaleEffect(activeScale(for: index))
-                    .blur(radius: appState.selectedStyle == "Ambient" && index != appState.currentWordIndex ? 0.25 : 0)
-                    .animation(animation, value: appState.currentWordIndex)
-            }
-        }
-        .lineLimit(1)
-        .minimumScaleFactor(0.65)
-    }
-
-    private var animation: Animation {
-        guard appState.animationEnabled else { return .linear(duration: 0) }
-        switch appState.selectedStyle {
-        case "Ambient": return .easeInOut(duration: 0.65)
-        case "Focus": return .easeOut(duration: 0.16)
-        default: return .spring(response: 0.28, dampingFraction: 0.72)
-        }
-    }
-
-    private func activeScale(for index: Int) -> CGFloat {
-        guard appState.animationEnabled, index == appState.currentWordIndex else { return 1 }
-        switch appState.selectedStyle {
-        case "Ambient": return 1.015
-        case "Focus": return 1
-        default: return 1.045
+        if words.isEmpty {
+            Text(appState.statusMessage ?? "♪")
+                .font(.system(size: max(13, appState.lyricFontSize * 0.42), weight: .medium, design: .rounded))
+                .foregroundStyle(Color.white.opacity(0.45))
+                .frame(maxWidth: .infinity)
+                .frame(height: appState.lyricFontSize * 1.5)
+        } else {
+            LyricLineView(words: words, fontSize: appState.lyricFontSize)
         }
     }
 
@@ -104,6 +83,12 @@ struct LyricsOverlayView: View {
                 .overlay(RoundedRectangle(cornerRadius: 22).fill(Color.black.opacity(appState.overlayOpacity)))
                 .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.12), lineWidth: 1))
         }
+        .contentShape(RoundedRectangle(cornerRadius: 22))
+        .gesture(
+            DragGesture(minimumDistance: 3)
+                .onChanged { _ in overlay.dragMoved() }
+                .onEnded { _ in overlay.dragEnded() }
+        )
         .padding(5)
     }
 }

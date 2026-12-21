@@ -25,6 +25,7 @@ struct DemoTrack: Identifiable, Equatable {
     let artworkSymbol: String
     let artworkColors: [String]
     let lyrics: [LyricLine]
+    var artworkURL: URL? = nil
 
     static let library: [DemoTrack] = [
         DemoTrack(id: "midnight", title: "Midnight City", artist: "M83", album: "Hurry Up, We're Dreaming", duration: 210, artworkSymbol: "moon.stars.fill", artworkColors: ["#6250A5", "#183D59"], lyrics: makeLyrics(["Waiting in the car", "Waiting for the ride in the dark", "The night city grows", "Look at the horizon glow", "Waiting in the car"], start: 0)),

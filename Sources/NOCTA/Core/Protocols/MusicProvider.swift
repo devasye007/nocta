@@ -8,6 +8,7 @@ struct PlaybackSnapshot: Equatable {
     let position: TimeInterval
     let duration: TimeInterval?
     let isPlaying: Bool
+    var isSpeech: Bool = false   // ad or podcast episode: no lyrics expected
 }
 
 protocol MusicProvider {

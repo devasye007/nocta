@@ -5,3 +5,6 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 *.dSYM
+.build/
+.swiftpm/
+.DS_Store

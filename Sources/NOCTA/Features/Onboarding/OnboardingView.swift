@@ -6,7 +6,7 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(spacing: 22) {
-            Image(systemName: "waveform").font(.system(size: 42, weight: .light)).foregroundStyle(Color(hex: appState.accentHex))
+            Image(systemName: "waveform").font(.system(size: 42, weight: .light)).foregroundStyle(appState.accent)
             Text("Meet NOCTA").font(.system(size: 28, weight: .semibold))
             Text("Music, made visible.").font(.system(size: 14)).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 12) {
@@ -16,7 +16,7 @@ struct OnboardingView: View {
                 Label("Customise the look, motion and typography", systemImage: "slider.horizontal.3")
             }.font(.system(size: 13)).padding(18).frame(maxWidth: .infinity, alignment: .leading)
                 .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
-            Button("Get started") { onComplete() }.buttonStyle(.borderedProminent).tint(Color(hex: appState.accentHex))
+            Button("Get started") { onComplete() }.buttonStyle(.borderedProminent).tint(appState.accent)
         }
         .padding(32).frame(width: 420).background(Color(red: 0.06, green: 0.06, blue: 0.08))
         .preferredColorScheme(.dark)
