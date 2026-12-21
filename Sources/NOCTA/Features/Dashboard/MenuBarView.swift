@@ -25,6 +25,7 @@ struct MenuBarView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 CoverArt(track: appState.currentTrack, size: 44)
+                    .onTapGesture { fullscreenController.show() }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(appState.currentTrack.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     Text(appState.currentTrack.artist).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
@@ -49,6 +50,7 @@ struct MenuBarView: View {
                 Button { appState.togglePlayback() } label: { Image(systemName: appState.isPlaying ? "pause.fill" : "play.fill") }
                 Button { appState.nextTrack() } label: { Image(systemName: "forward.fill") }
             }.buttonStyle(.bordered)
+            DisclosureGroup("Edge light") { BeamControls().padding(.top, 6) }
             Divider()
             Button("Open NOCTA") {
                 NSApp.setActivationPolicy(.regular)

@@ -20,7 +20,7 @@ extension LyricTypeface {
     }
 }
 
-private func hexString(from color: Color) -> String {
+func hexString(from color: Color) -> String {
     let ns = NSColor(color).usingColorSpace(.sRGB) ?? NSColor.white
     return String(format: "#%02X%02X%02X", Int(round(ns.redComponent * 255)), Int(round(ns.greenComponent * 255)), Int(round(ns.blueComponent * 255)))
 }
@@ -137,6 +137,9 @@ struct StagePanelView: View {
                 Button("Reset colours") { appState.accentHex = "#A98BFF"; appState.matchAlbumColors = true }
                     .buttonStyle(.bordered).controlSize(.small)
             }
+            Divider().overlay(paper.opacity(0.1))
+            Text("Edge light").font(.system(size: 12, weight: .semibold)).foregroundStyle(paper.opacity(0.6))
+            BeamControls()
         }
     }
 }

@@ -100,6 +100,41 @@ final class AppState: ObservableObject {
 
     var livePlayerName: String? { liveApp?.rawValue }
 
+    @Published var beamUsesCover = UserDefaults.standard.object(forKey: "nocta.beamUsesCover") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(beamUsesCover, forKey: "nocta.beamUsesCover") }
+    }
+    @Published var beamColorHex = UserDefaults.standard.string(forKey: "nocta.beamColorHex") ?? "#FF5C93" {
+        didSet { UserDefaults.standard.set(beamColorHex, forKey: "nocta.beamColorHex") }
+    }
+    @Published var beamIntensity = UserDefaults.standard.object(forKey: "nocta.beamIntensity") as? Double ?? 0.9 {
+        didSet { UserDefaults.standard.set(beamIntensity, forKey: "nocta.beamIntensity") }
+    }
+    @Published var beamWidth = UserDefaults.standard.object(forKey: "nocta.beamWidth") as? Double ?? 4.0 {
+        didSet { UserDefaults.standard.set(beamWidth, forKey: "nocta.beamWidth") }
+    }
+    @Published var beamGlow = UserDefaults.standard.object(forKey: "nocta.beamGlow") as? Double ?? 14.0 {
+        didSet { UserDefaults.standard.set(beamGlow, forKey: "nocta.beamGlow") }
+    }
+    @Published var beamPulse = UserDefaults.standard.object(forKey: "nocta.beamPulse") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(beamPulse, forKey: "nocta.beamPulse") }
+    }
+    @Published var backdropDim = UserDefaults.standard.object(forKey: "nocta.backdropDim") as? Double ?? 0.5 {
+        didSet { UserDefaults.standard.set(backdropDim, forKey: "nocta.backdropDim") }
+    }
+    @Published var beamMode = UserDefaults.standard.string(forKey: "nocta.beamMode") ?? "Travel" {
+        didSet { UserDefaults.standard.set(beamMode, forKey: "nocta.beamMode") }
+    }
+    @Published var coverMode = UserDefaults.standard.string(forKey: "nocta.coverMode") ?? "Original" {
+        didSet { UserDefaults.standard.set(coverMode, forKey: "nocta.coverMode") }
+    }
+
+    /// A 0...1 kick that peaks as each word starts and fades away, used to make the beam and cover move with the lyrics.
+    var beatPulse: Double {
+        guard let line = currentLine else { return 0 }
+        let start = currentWord?.startTime ?? line.startTime
+        return exp(-max(0, lyricPosition - start) * 4.5)
+    }
+
     var typeface: LyricTypeface { LyricTypeface(rawValue: lyricTypeface) ?? .rounded }
     /// Accent colour in use: the chosen one, or the album cover's when "match album colours" is on.
     var effectiveAccentHex: String { matchAlbumColors ? (currentTrack.artworkColors.first ?? accentHex) : accentHex }
@@ -110,7 +145,11 @@ final class AppState: ObservableObject {
 
     /// Seconds added to the playback position when looking up lyrics. Positive = lyrics appear earlier.
     var lyricOffset: Double { offsets[currentTrack.id] ?? 0 }
-    var lyricPosition: TimeInterval { playbackPosition + lyricOffset }
+    /// A small lead, because a word that lights up late feels laggier than one that lights up slightly early.
+    @Published var lyricLead: Double = UserDefaults.standard.object(forKey: "nocta.lyricLead") as? Double ?? 0.2 {
+        didSet { UserDefaults.standard.set(lyricLead, forKey: "nocta.lyricLead") }
+    }
+    var lyricPosition: TimeInterval { playbackPosition + lyricOffset + lyricLead }
 
     var statusMessage: String? {
         switch lyricsStatus {
@@ -183,9 +222,8 @@ final class AppState: ObservableObject {
                 let now = Date()
                 let elapsed = now.timeIntervalSince(last)
                 last = now
-                if tick % 20 == 0 {
-                    await self.syncLive()
-                } else if self.isLive && self.isPlaying {
+                if tick % 10 == 0 { Task { await self.syncLive() } }   // never stall the clock while osascript runs
+                if self.isLive && self.isPlaying {
                     self.playbackPosition = min(self.currentTrack.duration, self.playbackPosition + elapsed)
                 }
                 tick += 1
@@ -230,7 +268,11 @@ final class AppState: ObservableObject {
         liveApp = live.app
         let info = live.playback
         if Date() >= holdPlayStateUntil { isPlaying = info.isPlaying }
-        playbackPosition = info.position + (info.isPlaying ? Date().timeIntervalSince(sentAt) / 2 : 0)
+        // The player reported its position about halfway through the round trip; correct for that, then ease toward it
+        // instead of jumping, so the lyrics don't stutter on every poll.
+        let measured = info.position + (info.isPlaying ? Date().timeIntervalSince(sentAt) / 2 : 0)
+        let drift = measured - playbackPosition
+        if !info.isPlaying || key != liveKey || abs(drift) > 0.35 { playbackPosition = measured } else { playbackPosition += drift * 0.3 }
 
         if key != liveKey {
             liveKey = key

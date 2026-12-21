@@ -28,14 +28,14 @@ struct LyricLineView: View {
 
     var body: some View {
         switch style {
-        case .native, .nativeMoney, .nativeMap, .nativeNotifications:
+        case .native, .nativeMoney, .nativeMap, .nativeNotifications, .nativeWidgets:
             NativeThreadView(
-                kind: style == .native ? .messages : (style == .nativeMoney ? .money : (style == .nativeMap ? .map : .notifications)),
+                kind: style == .native ? .messages : (style == .nativeMoney ? .money : (style == .nativeMap ? .map : (style == .nativeWidgets ? .widgets : .notifications))),
                 lines: linesOverride ?? appState.currentTrack.lyrics,
                 position: position, fontSize: fontSize, accent: appState.accent, title: appState.currentTrack.title)
-        case .branches, .web, .constellation:
+        case .branches:
             SceneLineView(
-                kind: style == .branches ? .branches : (style == .web ? .web : .constellation),
+                kind: .branches,
                 words: words, position: position, fontSize: fontSize, accent: appState.accent)
         default:
             fitted

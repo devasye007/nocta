@@ -15,8 +15,35 @@ struct LiveSnapshot {
     let playback: PlaybackSnapshot
 }
 
+private final class ScriptBox: @unchecked Sendable { var scripts: [String: NSAppleScript] = [:] }
+
+/// Runs AppleScript inside NOCTA itself (compiled once, answers in a few milliseconds) instead of starting a new
+/// osascript process every time, which added a slow, uneven delay to every position reading.
 private enum ScriptRunner {
+    private static let queue = DispatchQueue(label: "nocta.applescript", qos: .userInitiated)
+    private static let box = ScriptBox()
+
     static func run(_ source: String) async throws -> String {
+        let local: String? = await withCheckedContinuation { continuation in
+            queue.async {
+                let script: NSAppleScript?
+                if let cached = box.scripts[source] { script = cached } else {
+                    script = NSAppleScript(source: source)
+                    if let script { box.scripts[source] = script }
+                }
+                var error: NSDictionary?
+                if let script, case let result = script.executeAndReturnError(&error), error == nil {
+                    continuation.resume(returning: (result.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+        if let local { return local }
+        return try await runProcess(source)
+    }
+
+    private static func runProcess(_ source: String) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let process = Process()

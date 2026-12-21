@@ -28,29 +28,30 @@ enum LyricStyle: String, CaseIterable, Identifiable {
     case codestyle = "Codestyle"
     case codestyleVisual = "Codestyle Visual"
     case branches = "Branches"
-    case web = "Web"
-    case constellation = "Constellation"
     case native = "Native Design"
     case nativeMoney = "Native Design Money"
     case nativeMap = "Native Design Map"
     case nativeNotifications = "Native Design Notifications"
+    case nativeWidgets = "Native Design Widgets"
+    case toon = "Cartoon"
 
     var id: String { rawValue }
 
     var group: String {
         switch self {
-        case .codestyle, .codestyleVisual, .branches, .web, .constellation: "Motion scenes"
-        case .native, .nativeMoney, .nativeMap, .nativeNotifications: "Native Design"
+        case .codestyle, .codestyleVisual, .branches: "Motion scenes"
+        case .native, .nativeMoney, .nativeMap, .nativeNotifications, .nativeWidgets: "Native Design"
+        case .toon: "NOCTA originals"
         default: "Kinetic type"
         }
     }
 
-    static let groups = ["Kinetic type", "Motion scenes", "Native Design"]
+    static let groups = ["Kinetic type", "Motion scenes", "Native Design", "NOCTA originals"]
 
     /// Styles that draw a whole line (or thread of lines) rather than styling single words.
     var isLineLevel: Bool {
         switch self {
-        case .branches, .web, .constellation, .native, .nativeMoney, .nativeMap, .nativeNotifications: true
+        case .branches, .native, .nativeMoney, .nativeMap, .nativeNotifications, .nativeWidgets: true
         default: false
         }
     }
@@ -70,12 +71,12 @@ enum LyricStyle: String, CaseIterable, Identifiable {
         case .codestyle: "The lyric typed out as code, under a blinking red cursor"
         case .codestyleVisual: "Codestyle, with icons beside the words"
         case .branches: "A line draws itself, and each word lights a node on it"
-        case .web: "Each line spun into a spider's web, a strand for every word"
-        case .constellation: "Each line traced as a constellation, star by star"
         case .native: "The song as a message thread, a bubble for every line"
         case .nativeMoney: "The song as a run of payments, one for every line"
         case .nativeMap: "A walk across a map, with a pin for every line"
         case .nativeNotifications: "Lines arrive as lock-screen notifications"
+        case .nativeWidgets: "Lines land on home-screen widgets, with a keyword icon and a progress ring"
+        case .toon: "Chunky cartoon letters that squash and bounce, with tiny animated drawings for what is sung"
         }
     }
 
@@ -94,12 +95,12 @@ enum LyricStyle: String, CaseIterable, Identifiable {
         case .codestyle: "chevron.left.forwardslash.chevron.right"
         case .codestyleVisual: "curlybraces"
         case .branches: "point.topleft.down.to.point.bottomright.curvepath"
-        case .web: "spider"
-        case .constellation: "star.circle"
         case .native: "message.fill"
         case .nativeMoney: "dollarsign.circle.fill"
         case .nativeMap: "map.fill"
         case .nativeNotifications: "bell.badge.fill"
+        case .nativeWidgets: "square.grid.2x2.fill"
+        case .toon: "theatermasks.fill"
         }
     }
 
@@ -125,6 +126,7 @@ enum LyricStyle: String, CaseIterable, Identifiable {
         case .codestyleVisual: CodeWord(context: context, icons: true)
         case .rise: RiseWord(context: context)
         case .wave: WaveWord(context: context)
+        case .toon: ToonWord(context: context)
         default: ClassicWord(style: self, context: context)
         }
     }
@@ -147,8 +149,8 @@ private struct ClassicWord: View {
     var body: some View {
         Text(context.word.text)
             .font(context.typeface.font(size: context.fontSize, weight: context.isActive ? .bold : .medium))
-            .foregroundStyle(context.isActive ? Color.white : Color.white.opacity(0.42))
-            .shadow(color: context.isActive ? context.accent.opacity(0.65) : .clear, radius: 13)
+            .foregroundStyle(context.isActive ? Color.white : Color.white.opacity(0.62))
+            .shadow(color: context.isActive ? context.accent.opacity(0.65) : Color.black.opacity(0.6), radius: context.isActive ? 13 : 4, y: context.isActive ? 0 : 1)
             .scaleEffect(scale)
             .blur(radius: style == .ambient && !context.isActive ? 0.25 : 0)
             .animation(context.animated ? style.animation : .linear(duration: 0), value: context.isActive)

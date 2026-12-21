@@ -1,0 +1,33 @@
+import SwiftUI
+
+/// Colour, strength, width and glow of the beam that runs round the screen edge.
+struct BeamControls: View {
+    @EnvironmentObject private var appState: AppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Motion", selection: $appState.beamMode) {
+                ForEach(BeamMode.allCases) { Text($0.rawValue).tag($0.rawValue) }
+            }.pickerStyle(.segmented).labelsHidden()
+            Text((BeamMode(rawValue: appState.beamMode) ?? .travel).detail).font(.system(size: 11)).foregroundStyle(.secondary)
+            Toggle("Match the album cover", isOn: $appState.beamUsesCover).toggleStyle(.switch)
+            ColorPicker("Beam colour", selection: Binding(
+                get: { Color(hex: appState.beamColorHex) },
+                set: { appState.beamColorHex = hexString(from: $0) }
+            ), supportsOpacity: false)
+            .disabled(appState.beamUsesCover).opacity(appState.beamUsesCover ? 0.4 : 1)
+            row("Intensity", $appState.beamIntensity, 0...1)
+            row("Width", $appState.beamWidth, 1...14)
+            row("Glow", $appState.beamGlow, 0...40)
+            Toggle("Pulse with the lyrics", isOn: $appState.beamPulse).toggleStyle(.switch)
+        }
+        .font(.system(size: 13))
+    }
+
+    private func row(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
+        HStack {
+            Text(title).frame(width: 70, alignment: .leading)
+            Slider(value: value, in: range)
+        }
+    }
+}

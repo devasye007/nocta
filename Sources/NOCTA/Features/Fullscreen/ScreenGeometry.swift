@@ -54,36 +54,81 @@ struct ScreenGeometry {
     }
 }
 
-/// Two glowing beams that circle the screen edge forever, passing under the notch.
+enum BeamMode: String, CaseIterable, Identifiable {
+    case travel = "Travel", steady = "Steady", dance = "Dance"
+    var id: String { rawValue }
+    var detail: String {
+        switch self {
+        case .travel: "Two beams run round the whole screen edge"
+        case .steady: "The whole edge stays lit and breathes with the lyrics"
+        case .dance: "The edge breaks into pieces that dance on every word"
+        }
+    }
+}
+
+/// The light around the screen edge: travelling beams, a steady glow, or a dancing edge.
 struct EdgeBeamView: View {
     let geometry: ScreenGeometry
-    let accent: Color
+    let primary: Color
     let secondary: Color
+    var intensity: Double = 0.9
+    var width: Double = 4
+    var glow: Double = 14
+    var pulse: Double = 0
+    var mode: BeamMode = .travel
 
     private let period: Double = 7
+
+    /// Strokes pieces with a blurred glow underneath and a bright core on top.
+    private func paint(_ context: inout GraphicsContext, _ items: [(Path, Color, Double, Double)]) {
+        if glow > 0.5 {
+            context.drawLayer { layer in
+                layer.addFilter(.blur(radius: glow * (1 + 0.4 * pulse)))
+                for (piece, color, alpha, lw) in items {
+                    layer.stroke(piece, with: .color(color.opacity(min(1, alpha))), style: StrokeStyle(lineWidth: lw * 2.6, lineCap: .round))
+                }
+            }
+        }
+        for (piece, color, alpha, lw) in items {
+            context.stroke(piece, with: .color(color.opacity(min(1, alpha * 0.9))), style: StrokeStyle(lineWidth: lw, lineCap: .round))
+            context.stroke(piece, with: .color(Color.white.opacity(min(1, alpha))), style: StrokeStyle(lineWidth: max(1, lw * 0.4), lineCap: .round))
+        }
+    }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
             Canvas { context, _ in
+                guard intensity > 0.01 else { return }
                 let path = geometry.edgePath()
                 let t = timeline.date.timeIntervalSinceReferenceDate
-                let head = (t / period).truncatingRemainder(dividingBy: 1)
+                let boost = 1 + 0.7 * pulse
+                let lineWidth = width * (1 + 0.45 * pulse)
 
-                context.stroke(path, with: .color(accent.opacity(0.12)), lineWidth: 1.5)
-
-                let beams: [(Double, Color, Double)] = [(head, accent, 1.0), (head + 0.5, secondary, 0.65)]
-                for (position, color, strength) in beams {
-                    let pieces = slices(of: path, head: position, length: 0.18)
-                    context.drawLayer { layer in
-                        layer.addFilter(.blur(radius: 9))
-                        for (piece, alpha) in pieces {
-                            layer.stroke(piece, with: .color(color.opacity(alpha * strength)), style: StrokeStyle(lineWidth: 10, lineCap: .round))
-                        }
+                switch mode {
+                case .travel:
+                    let head = (t / period).truncatingRemainder(dividingBy: 1)
+                    context.stroke(path, with: .color(primary.opacity(min(1, 0.14 * intensity))), lineWidth: 1.5)
+                    let beams: [(Double, Color, Double)] = [(head, primary, 1.0), (head + 0.5, secondary, 0.65)]
+                    for (position, color, strength) in beams {
+                        let level = strength * intensity * boost
+                        let items = slices(of: path, head: position, length: 0.18).map { ($0.0, color, $0.1 * level, lineWidth) }
+                        paint(&context, items)
                     }
-                    for (piece, alpha) in pieces {
-                        context.stroke(piece, with: .color(color.opacity(alpha * strength * 0.8)), style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                        context.stroke(piece, with: .color(Color.white.opacity(alpha * strength)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                case .steady:
+                    let breathe = 0.78 + 0.22 * sin(t * 1.1)
+                    let level = intensity * breathe * (0.7 + 0.6 * pulse)
+                    paint(&context, [(path, primary, level, lineWidth)])
+                    context.stroke(path, with: .color(secondary.opacity(min(1, level * 0.35))), style: StrokeStyle(lineWidth: lineWidth * 0.5, dash: [18, 26], dashPhase: CGFloat(t * 30)))
+                case .dance:
+                    let n = 44
+                    var items: [(Path, Color, Double, Double)] = []
+                    for i in 0..<n {
+                        let wave = 0.5 + 0.5 * sin(t * 3.2 + Double(i) * 0.8 + Double((i * 7) % 5))
+                        let level = (0.16 + 0.84 * wave * (0.3 + 0.7 * pulse)) * intensity
+                        let piece = path.trimmedPath(from: Double(i) / Double(n), to: Double(i + 1) / Double(n) - 0.002)
+                        items.append((piece, i % 2 == 0 ? primary : secondary, level, width * (0.6 + 0.9 * level)))
                     }
+                    paint(&context, items)
                 }
             }
         }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum NativeKind { case messages, money, map, notifications }
+enum NativeKind { case messages, money, map, notifications, widgets }
 
 /// Picks emoji, places and stickers that match what a line is about.
 enum LyricPictures {
@@ -135,6 +135,7 @@ struct NativeThreadView: View {
                 case .money: money
                 case .notifications: notifications
                 case .map: map
+                case .widgets: widgets
                 }
             }
         }
@@ -144,9 +145,58 @@ struct NativeThreadView: View {
 
     // MARK: Messages
 
+    private var m: CGFloat { fontSize * 0.36 }
+    private let received = Color(red: 0.15, green: 0.15, blue: 0.16)
+
+    private var attachmentLive: Bool {
+        guard lines.indices.contains(index) else { return false }
+        let text = lines[index].text
+        return LyricPictures.place(in: text) != nil || LyricPictures.sticker(in: text) != nil
+    }
+
+    private var visibleMessages: [Int] {
+        guard !lines.isEmpty else { return [] }
+        return Array(max(0, index - (attachmentLive ? 1 : 2))...index)
+    }
+
+    private var typingSoon: Bool {
+        guard lines.indices.contains(index + 1) else { return false }
+        let gap = lines[index + 1].startTime - position
+        return gap > 0 && gap < 1.5
+    }
+
+    private var stamp: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "h:mm a"
+        return "Today " + formatter.string(from: Date())
+    }
+
     private var messages: some View {
-        VStack(spacing: t * 0.35) {
-            ForEach(visible, id: \.self) { i in messageRow(i) }
+        VStack(spacing: m * 0.5) {
+            header
+            Text(stamp).font(.system(size: m * 0.62, weight: .medium)).foregroundStyle(Color.white.opacity(0.45))
+            VStack(spacing: m * 0.3) {
+                ForEach(visibleMessages, id: \.self) { i in messageRow(i) }
+                if typingSoon { typingRow(sent: (index + 1) % 2 == 0) }
+            }
+            composeBar
+        }
+        .padding(m * 0.9)
+        .frame(width: fontSize * 11.5)
+        .background(RoundedRectangle(cornerRadius: m * 1.6, style: .continuous).fill(Color.black.opacity(0.62)))
+        .overlay(RoundedRectangle(cornerRadius: m * 1.6, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
+    }
+
+    private var header: some View {
+        VStack(spacing: 2) {
+            Circle()
+                .fill(LinearGradient(colors: [Color(white: 0.62), Color(white: 0.36)], startPoint: .top, endPoint: .bottom))
+                .frame(width: m * 2.2, height: m * 2.2)
+                .overlay(Text(String(title.prefix(1)).uppercased()).font(.system(size: m * 1.1, weight: .semibold)).foregroundStyle(Color.white))
+            HStack(spacing: 2) {
+                Text(title).font(.system(size: m * 0.62)).lineLimit(1)
+                Image(systemName: "chevron.right").font(.system(size: m * 0.45, weight: .bold))
+            }.foregroundStyle(Color.white.opacity(0.85))
         }
     }
 
@@ -154,14 +204,16 @@ struct NativeThreadView: View {
         let sent = i % 2 == 0
         let line = lines[i]
         let live = i == index
-        return VStack(alignment: sent ? .trailing : .leading, spacing: t * 0.25) {
-            if live, let place = LyricPictures.place(in: line.text) { MapCard(place: place, t: t) }
-            if live, let sticker = LyricPictures.sticker(in: line.text) { StickerCard(emoji: sticker, t: t) }
+        return VStack(alignment: sent ? .trailing : .leading, spacing: m * 0.2) {
+            if live, let place = LyricPictures.place(in: line.text) { MapCard(place: place, t: m) }
+            if live, let sticker = LyricPictures.sticker(in: line.text) { StickerCard(emoji: sticker, t: m) }
             bubble(line, sent: sent, live: live)
+            if sent && (live || i == index - 1) {
+                Text(live ? "Delivered" : "Read").font(.system(size: m * 0.55, weight: .medium)).foregroundStyle(Color.white.opacity(0.4)).padding(.trailing, m * 0.4)
+            }
         }
         .frame(maxWidth: .infinity, alignment: sent ? .trailing : .leading)
-        .padding(.horizontal, fontSize * 0.6)
-        .opacity(live ? 1 : 0.5)
+        .opacity(live ? 1 : 0.62)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
@@ -169,16 +221,57 @@ struct NativeThreadView: View {
         var text = Text("")
         for word in line.words {
             let on = !live || position >= word.startTime
-            text = text + Text(word.text + " ").foregroundColor(Color.white.opacity(on ? 1 : 0.4))
+            text = text + Text(word.text + " ").foregroundColor(Color.white.opacity(on ? 1 : 0.0))
         }
-        if let emoji = LyricPictures.emoji(in: line.text) { text = text + Text(emoji) }
+        let emoji = LyricPictures.emoji(in: line.text)
+        if live, let emoji { text = text + Text(emoji) }
         return text
-            .font(.system(size: t, weight: .medium))
+            .font(.system(size: m, weight: .regular))
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, t * 0.8).padding(.vertical, t * 0.45)
-            .background(RoundedRectangle(cornerRadius: t * 0.9).fill(sent ? blue : Color(white: 0.24)))
-            .frame(maxWidth: fontSize * 11, alignment: sent ? .trailing : .leading)
+            .padding(.horizontal, m * 0.75).padding(.vertical, m * 0.45)
+            .background(BubbleShape(sent: sent).fill(sent ? blue : received))
+            .overlay(alignment: sent ? .topLeading : .topTrailing) {
+                if !live, let emoji {
+                    Text(emoji).font(.system(size: m * 0.7))
+                        .frame(width: m * 1.3, height: m * 1.3)
+                        .background(Circle().fill(Color(white: 0.2)))
+                        .overlay(Circle().stroke(Color.black, lineWidth: 1.5))
+                        .offset(x: sent ? -m * 0.5 : m * 0.5, y: -m * 0.55)
+                }
+            }
+            .padding(.horizontal, m * 0.3)
+            .frame(maxWidth: fontSize * 8.5, alignment: sent ? .trailing : .leading)
+    }
+
+    private func typingRow(sent: Bool) -> some View {
+        TimelineView(.animation(minimumInterval: 0.1)) { timeline in
+            let now = timeline.date.timeIntervalSinceReferenceDate
+            HStack(spacing: m * 0.3) {
+                ForEach(0..<3, id: \.self) { k in
+                    Circle().fill(Color.white.opacity(0.45 + 0.4 * sin(now * 5 - Double(k) * 0.8)))
+                        .frame(width: m * 0.5, height: m * 0.5)
+                }
+            }
+            .padding(.horizontal, m * 0.9).padding(.vertical, m * 0.65)
+            .background(BubbleShape(sent: sent).fill(sent ? blue.opacity(0.7) : received))
+            .padding(.horizontal, m * 0.3)
+        }
+        .frame(maxWidth: .infinity, alignment: sent ? .trailing : .leading)
+    }
+
+    private var composeBar: some View {
+        HStack(spacing: m * 0.5) {
+            Image(systemName: "plus.circle.fill").font(.system(size: m * 1.3)).foregroundStyle(Color.white.opacity(0.3))
+            HStack {
+                Text("iMessage").font(.system(size: m * 0.8)).foregroundStyle(Color.white.opacity(0.32))
+                Spacer()
+                Image(systemName: "mic.fill").font(.system(size: m * 0.8)).foregroundStyle(Color.white.opacity(0.32))
+            }
+            .padding(.horizontal, m * 0.8).padding(.vertical, m * 0.4)
+            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+        }
+        .padding(.top, m * 0.2)
     }
 
     // MARK: Money
@@ -235,6 +328,80 @@ struct NativeThreadView: View {
         }
     }
 
+    // MARK: Widgets
+
+    private var keyword: (symbol: String, word: String)? {
+        for w in lines[index].words {
+            let clean = w.text.lowercased().trimmingCharacters(in: .punctuationCharacters)
+            if let symbol = WordIcon.symbol(for: clean) { return (symbol, clean) }
+        }
+        return nil
+    }
+
+    private var lineProgress: Double {
+        let start = lines[index].startTime
+        let end = lines.indices.contains(index + 1) ? lines[index + 1].startTime : start + 4
+        return min(1, max(0, (position - start) / max(0.5, end - start)))
+    }
+
+    private func widgetCard(_ radius: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Color(white: 0.13).opacity(0.94))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
+    }
+
+    private func revealed(_ line: LyricLine) -> Text {
+        var text = Text("")
+        for w in line.words {
+            text = text + Text(w.text + " ").foregroundColor(position >= w.startTime ? Color.white : Color.white.opacity(0.28))
+        }
+        return text
+    }
+
+    private var widgets: some View {
+        let unit = fontSize * 2.1
+        let gap = t * 0.6
+        return VStack(spacing: gap) {
+            if index > 0 {
+                HStack(spacing: t * 0.5) {
+                    Image(systemName: "backward.fill").font(.system(size: t * 0.6)).foregroundStyle(accent)
+                    Text(lines[index - 1].text).font(.system(size: t * 0.75)).lineLimit(1).foregroundStyle(Color.white.opacity(0.55))
+                }
+                .padding(.horizontal, t * 0.8).padding(.vertical, t * 0.5)
+                .frame(width: unit * 2 + gap, alignment: .leading)
+                .background(widgetCard(t * 0.8))
+                .opacity(0.7).transition(.move(edge: .top).combined(with: .opacity))
+            }
+            VStack(alignment: .leading, spacing: t * 0.5) {
+                HStack(spacing: t * 0.4) {
+                    Image(systemName: "music.note").font(.system(size: t * 0.7, weight: .bold)).foregroundStyle(accent)
+                    Text(title).font(.system(size: t * 0.7, weight: .semibold)).foregroundStyle(Color.white.opacity(0.6)).lineLimit(1)
+                    Spacer()
+                }
+                revealed(lines[index]).font(.system(size: t * 1.15, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(t * 0.9)
+            .frame(width: unit * 2 + gap, alignment: .leading)
+            .background(widgetCard(t * 1.1))
+            .id(index).transition(.scale(scale: 0.94).combined(with: .opacity))
+            HStack(spacing: gap) {
+                VStack(spacing: t * 0.3) {
+                    Image(systemName: keyword?.symbol ?? "music.note").font(.system(size: t * 1.9)).foregroundStyle(accent)
+                    Text(keyword?.word ?? "♪").font(.system(size: t * 0.8, weight: .medium)).lineLimit(1).foregroundStyle(Color.white.opacity(0.75))
+                }
+                .frame(width: unit, height: unit).background(widgetCard(t * 1.1))
+                ZStack {
+                    Circle().stroke(Color.white.opacity(0.12), lineWidth: t * 0.45)
+                    Circle().trim(from: 0, to: lineProgress).stroke(accent, style: StrokeStyle(lineWidth: t * 0.45, lineCap: .round)).rotationEffect(.degrees(-90))
+                    VStack(spacing: 0) {
+                        Text("\(index + 1)").font(.system(size: t * 1.1, weight: .bold))
+                        Text("of \(lines.count)").font(.system(size: t * 0.55)).foregroundStyle(Color.white.opacity(0.5))
+                    }
+                }
+                .padding(t * 0.8).frame(width: unit, height: unit).background(widgetCard(t * 1.1))
+            }
+        }
+    }
+
     // MARK: Map
 
     private var map: some View {
@@ -244,5 +411,30 @@ struct NativeThreadView: View {
                 .clipShape(RoundedRectangle(cornerRadius: t))
             Text(lines[index].text).font(.system(size: t * 1.1, weight: .semibold)).foregroundStyle(Color.white).lineLimit(1)
         }
+    }
+}
+
+
+/// An iMessage bubble: rounded body with the little curl at the bottom corner.
+struct BubbleShape: Shape {
+    let sent: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let r = min(rect.height / 2, 18)
+        var path = Path(roundedRect: rect, cornerRadius: r, style: .continuous)
+        let w = min(8, rect.height * 0.32)
+        var tail = Path()
+        if sent {
+            tail.move(to: CGPoint(x: rect.maxX - r * 0.9, y: rect.maxY - r * 0.9))
+            tail.addQuadCurve(to: CGPoint(x: rect.maxX + w * 0.55, y: rect.maxY), control: CGPoint(x: rect.maxX - 1, y: rect.maxY - w * 0.55))
+            tail.addQuadCurve(to: CGPoint(x: rect.maxX - r * 0.9, y: rect.maxY - 1), control: CGPoint(x: rect.maxX - w * 0.6, y: rect.maxY + 1))
+        } else {
+            tail.move(to: CGPoint(x: rect.minX + r * 0.9, y: rect.maxY - r * 0.9))
+            tail.addQuadCurve(to: CGPoint(x: rect.minX - w * 0.55, y: rect.maxY), control: CGPoint(x: rect.minX + 1, y: rect.maxY - w * 0.55))
+            tail.addQuadCurve(to: CGPoint(x: rect.minX + r * 0.9, y: rect.maxY - 1), control: CGPoint(x: rect.minX + w * 0.6, y: rect.maxY + 1))
+        }
+        tail.closeSubpath()
+        path.addPath(tail)
+        return path
     }
 }

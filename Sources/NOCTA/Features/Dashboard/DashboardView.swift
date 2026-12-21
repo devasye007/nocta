@@ -42,6 +42,7 @@ struct DashboardView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .bottom, spacing: 0) { miniPlayer }
         }
         .background(Ink.night.ignoresSafeArea())
         .foregroundStyle(Ink.paper)
@@ -52,6 +53,33 @@ struct DashboardView: View {
                 overlayController.showControl()
             }
         }
+    }
+
+    // MARK: Mini player
+
+    /// Always visible, so play, pause and skip never scroll out of reach.
+    private var miniPlayer: some View {
+        HStack(spacing: 14) {
+            CoverArt(track: appState.currentTrack, size: 40)
+                .onTapGesture { fullscreenController.show() }
+                .help("Open full screen")
+            VStack(alignment: .leading, spacing: 1) {
+                Text(appState.currentTrack.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(appState.currentTrack.artist).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1)
+            }
+            .frame(maxWidth: 200, alignment: .leading)
+            Button { appState.previousTrack() } label: { Image(systemName: "backward.fill").frame(width: 34, height: 34).contentShape(Circle()) }
+            Button { appState.togglePlayback() } label: {
+                Image(systemName: appState.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 17, weight: .semibold))
+                    .frame(width: 44, height: 44).contentShape(Circle())
+            }
+            Button { appState.nextTrack() } label: { Image(systemName: "forward.fill").frame(width: 34, height: 34).contentShape(Circle()) }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .liquidGlass(Capsule())
+        .padding(.bottom, 14)
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: Sidebar
@@ -253,8 +281,7 @@ struct DashboardView: View {
                 }
             }
             .padding(4)
-            .background(Capsule().fill(Ink.paper.opacity(0.08)))
-            .overlay(Capsule().stroke(Ink.hair, lineWidth: 1))
+            .liquidGlass(Capsule())
             .fixedSize()
 
             Spacer(minLength: 8)
@@ -264,8 +291,7 @@ struct DashboardView: View {
                 playerDot("Music", label: "Music")
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(Capsule().fill(Ink.paper.opacity(0.08)))
-            .overlay(Capsule().stroke(Ink.hair, lineWidth: 1))
+            .liquidGlass(Capsule())
             .fixedSize()
         }
         .padding(.top, 4)
@@ -319,6 +345,8 @@ struct DashboardView: View {
         VStack(spacing: 14) {
             HStack(spacing: 14) {
                 CoverArt(track: appState.currentTrack, size: 56)
+                    .onTapGesture { fullscreenController.show() }
+                    .help("Open full screen")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(appState.currentTrack.title).font(serif(17, .semibold)).lineLimit(1)
                     Text(appState.currentTrack.artist).font(.system(size: 12)).foregroundStyle(Ink.dim).lineLimit(1)
