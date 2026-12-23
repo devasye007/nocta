@@ -67,6 +67,9 @@ struct MoodExpression: ViewModifier {
         return (x, y, scale, rotate, blur)
     }
 
+    /// Whether this word needs a glow at all; each one is an extra blurred layer to draw on every frame.
+    private var lights: Bool { glows && (isActive || emphasised) }
+
     func body(content: Content) -> some View {
         let m = motion
         let glow = feeling.color
@@ -74,13 +77,12 @@ struct MoodExpression: ViewModifier {
         let glowRadius = (isActive ? 12.0 : 5.0) + (isActive ? 16.0 * pulse : 0) + (emphasised ? 8 : 0)
         return content
             .colorMultiply(emphasised ? feeling.pastel : Color.white)
-            .shadow(color: glow.opacity(glows ? glowAlpha : 0), radius: glowRadius)
+            .shadow(color: lights ? glow.opacity(glowAlpha) : .clear, radius: lights ? glowRadius : 0)
             .background {
                 if echo {
-                    content.blur(radius: 7).opacity(0.45).offset(x: -size * 0.05, y: size * 0.018)
+                    content.opacity(0.22).offset(x: -size * 0.05, y: size * 0.018)
                 }
             }
-            .blur(radius: m.blur)
             .rotationEffect(.degrees(m.rotate))
             .scaleEffect(m.scale)
             .offset(x: m.x, y: m.y)

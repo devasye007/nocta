@@ -9,7 +9,15 @@ struct LRCLibClient {
         let lyricsfile: String?
     }
 
+    /// The best timing available: LRCLIB's real word times, then lrc.red (word times, or lines with real ends), then LRCLIB's lines.
     func fetch(title: String, artist: String, album: String?, duration: TimeInterval) async -> [LyricLine] {
+        let mine = await fetchHere(title: title, artist: artist, album: album, duration: duration)
+        if mine.contains(where: { $0.exact == true }) { return mine }
+        let other = await LrcRedClient().fetch(title: title, artist: artist, duration: duration, known: mine.map(\.startTime))
+        return other.isEmpty ? mine : other
+    }
+
+    private func fetchHere(title: String, artist: String, album: String?, duration: TimeInterval) async -> [LyricLine] {
         let cleanTitle = TitleCleaner.cleanTitle(title)
         let firstArtist = TitleCleaner.primaryArtist(artist)
 

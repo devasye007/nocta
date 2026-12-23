@@ -2,7 +2,7 @@ import SwiftUI
 import IOKit.pwr_mgt
 import Combine
 
-enum LyricsStatus { case demo, loading, found, notFound, speech }
+enum LyricsStatus { case demo, loading, found, notFound, speech, notAllowed }
 
 @MainActor
 final class AppState: ObservableObject {
@@ -69,7 +69,8 @@ final class AppState: ObservableObject {
     private var lastExternalKey = ""
     private var liveColors: [String] = []
     private var holdPlayStateUntil = Date.distantPast
-    private var syncGeneration = 0
+    private var syncing = false
+    private var syncAgain = false
     private var observers: [NSObjectProtocol] = []
     private let player = PlayerBridge()
     private let lyricsClient = LRCLibClient()
@@ -133,6 +134,17 @@ final class AppState: ObservableObject {
 
     /// The beat clock the edge light and covers follow (tempo worked out from the lyrics, or tapped in by hand).
     let beat = BeatEngine()
+    /// Listen to the player's sound for the real beat (see `MusicEar`).
+    @Published var hearBeat = UserDefaults.standard.object(forKey: "nocta.hearBeat") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(hearBeat, forKey: "nocta.hearBeat") }
+    }
+    private var playerBundle: String? {
+        switch liveApp {
+        case .spotify: return "com.spotify.client"
+        case .appleMusic: return "com.apple.Music"
+        case nil: return nil
+        }
+    }
     /// Bumped whenever the beat grid is rebuilt, so the beat controls refresh.
     @Published var beatRevision = 0
     /// Seconds the beam is nudged earlier (+) or later (-) against the music.
@@ -288,6 +300,8 @@ final class AppState: ObservableObject {
     @Published private(set) var outputLatency: Double = 0
     /// Real word times only need to cover the screen's own delay; estimated ones get a little more.
     var hasExactTiming: Bool { currentTrack.lyrics.contains { $0.exact == true } }
+    /// Set when the lyrics need crediting to someone other than LRCLIB.
+    var lyricSource: String? { currentTrack.lyrics.first?.source }
     var lyricShift: Double { lyricOffset + lyricTiming + (hasExactTiming ? 0.03 : 0.08) }
     var lyricPosition: TimeInterval { playbackPosition + lyricShift - outputLatency }
 
@@ -296,6 +310,7 @@ final class AppState: ObservableObject {
         case .loading: "Finding lyrics…"
         case .notFound: "No synced lyrics found for this song"
         case .speech: "Advertisement or podcast"
+        case .notAllowed: "Turn NOCTA on in System Settings > Privacy & Security > Automation"
         case .demo, .found: nil
         }
     }
@@ -309,6 +324,11 @@ final class AppState: ObservableObject {
 
     var currentTrack: DemoTrack {
         liveTrack ?? DemoTrack.library.first(where: { $0.id == currentTrackID }) ?? DemoTrack.library[0]
+    }
+
+    /// The stretch without singing the song is in now, if it is in one.
+    var interlude: Interlude? {
+        Interlude.at(lyricPosition, lines: currentTrack.lyrics, duration: currentTrack.duration)
     }
 
     var currentLine: LyricLine? {
@@ -370,6 +390,7 @@ final class AppState: ObservableObject {
                     self.playbackPosition = min(self.currentTrack.duration, self.playbackPosition + elapsed)
                 }
                 if tick % 40 == 0 {
+                    self.beat.ear.follow(self.hearBeat && self.isLive && self.isPlaying ? self.playerBundle : nil)
                     Task {
                         let delay = await Task.detached { OutputLatency.current() }.value
                         if abs(delay - self.outputLatency) > 0.004 { self.outputLatency = delay }
@@ -388,19 +409,40 @@ final class AppState: ObservableObject {
         if let state, isLive, !demoPinned, Date() >= holdPlayStateUntil {
             isPlaying = (state == "Playing")
         }
-        Task { await syncLive() }
+        Task { await syncLive(again: true) }
     }
 
-    private func syncLive() async {
-        syncGeneration += 1
-        let generation = syncGeneration
-        let live = await player.snapshot()
-        guard generation == syncGeneration else { return }   // a newer sync superseded this one
+    /// One reading at a time. Starting a new one before the last had answered used to throw the last away, so whenever the
+    /// player took longer than the half second between readings, no reading ever counted and the lyrics ran on alone.
+    private func syncLive(again: Bool = false) async {
+        if syncing { syncAgain = syncAgain || again; return }
+        syncing = true
+        repeat {
+            syncAgain = false
+            let reading = await player.snapshot()
+            apply(reading.live, blocked: reading.blocked)
+        } while syncAgain
+        syncing = false
+    }
+
+    private func apply(_ live: LiveSnapshot?, blocked: PlayerApp?) {
         let key = live.map { "\($0.playback.title)|\($0.playback.artist)" } ?? ""
         lastExternalKey = key
 
         if demoPinned {
             if key != pinnedKey { demoPinned = false } else { return }
+        }
+        if live == nil, let blocked {
+            // Say what is wrong instead of showing the demo song's lyrics over the person's own music.
+            if lyricsStatus != .notAllowed {
+                liveTrack = DemoTrack(id: "blocked", title: "NOCTA can't see \(blocked.rawValue)", artist: "macOS is blocking it", album: "", duration: 0, artworkSymbol: "lock", artworkColors: [], lyrics: [], artworkURL: nil)
+                liveKey = ""
+                liveApp = nil
+                lyricsStatus = .notAllowed
+                isPlaying = false
+                playbackPosition = 0
+            }
+            return
         }
         guard let live else {
             if liveTrack != nil {

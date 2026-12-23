@@ -309,6 +309,8 @@ struct DashboardView: View {
         VStack(spacing: 14) {
             if fullscreenController.isActive {
                 Color.clear   // hidden behind full screen; animating here would only slow the lyrics down
+            } else if appState.isPlaying, let interlude = appState.interlude {
+                InterludeLayer(interlude: interlude).frame(height: 230)
             } else if appState.isPlaying, let line = appState.currentLine {
                 LyricLineView(words: line.words, fontSize: 46, styleOverride: style)
                     .id(style == .feeling ? "feeling" : line.id)   // Feeling films its own cuts between lines
@@ -485,7 +487,7 @@ struct DashboardView: View {
     private var integrations: some View {
         VStack(alignment: .leading, spacing: 18) {
             pageTitle("Integrations", "Spotify and Apple Music are found automatically.")
-            Text("Press play in either app and NOCTA follows along. Lyrics come from LRCLIB, and the timing of each word inside a line is estimated.")
+            Text("Press play in either app and NOCTA follows along. Lyrics come from LRCLIB and lrc.red. Many songs have real word timing; for the rest, the words inside a line are estimated.")
                 .font(.system(size: 14)).foregroundStyle(Ink.dim).frame(maxWidth: 520, alignment: .leading)
             if appState.isLive {
                 Label("Player connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)

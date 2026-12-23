@@ -17,12 +17,10 @@ struct LyricsOverlayView: View {
     @ViewBuilder
     private var lyricWords: some View {
         let words = appState.currentLine?.words ?? []
-        if words.isEmpty {
-            Text(appState.statusMessage ?? "♪")
-                .font(.system(size: max(13, appState.lyricFontSize * 0.42), weight: .medium, design: .rounded))
-                .foregroundStyle(Color.white.opacity(0.45))
+        if let interlude = appState.interlude {
+            InterludeLayer(interlude: interlude)
                 .frame(maxWidth: .infinity)
-                .frame(height: appState.lyricFontSize * 1.5)
+                .frame(height: appState.lyricFontSize * 2)
         } else {
             LyricLineView(words: words, fontSize: appState.lyricFontSize)
         }

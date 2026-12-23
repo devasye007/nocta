@@ -58,7 +58,7 @@ struct SettingsView: View {
             Section("Integrations") {
                 infoRow("Apple Music", "Detected automatically")
                 infoRow("Spotify", "Detected automatically")
-                infoRow("Lyrics provider", "LRCLIB")
+                infoRow("Lyrics providers", "LRCLIB, lrc.red")
                 Text("NOCTA follows whatever is playing in Spotify or Apple Music. With nothing playing, it uses its bundled demo library.")
                     .font(.caption).foregroundStyle(.secondary)
             }

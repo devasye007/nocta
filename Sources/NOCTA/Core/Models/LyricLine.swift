@@ -5,6 +5,8 @@ struct LyricWord: Identifiable, Equatable, Codable {
     let text: String
     let startTime: TimeInterval
     let endTime: TimeInterval
+    /// Real times inside the word, as letter, time, letter, time... (see `LetterTiming`).
+    var marks: [Double]? = nil
 }
 
 struct LyricLine: Identifiable, Equatable, Codable {
@@ -14,6 +16,8 @@ struct LyricLine: Identifiable, Equatable, Codable {
     let words: [LyricWord]
     /// True when the word times are real ones rather than estimates.
     var exact: Bool? = nil
+    /// Who to credit, when it isn't LRCLIB.
+    var source: String? = nil
 
     var text: String { words.map(\.text).joined(separator: " ") }
 }

@@ -22,9 +22,7 @@ struct LyricLineView: View {
     private var position: TimeInterval { positionOverride ?? appState.lyricPosition }
 
     private func progress(for word: LyricWord, at position: Double) -> Double {
-        let span = word.endTime - word.startTime
-        guard span > 0 else { return position >= word.startTime ? 1 : 0 }
-        return min(1, max(0, (position - word.startTime) / span))
+        word.progress(at: position)
     }
 
     private var clock: LyricClock {

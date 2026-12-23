@@ -28,12 +28,14 @@ struct BeamControls: View {
     private var beatSummary: String {
         _ = appState.beatRevision
         let engine = appState.beat
+        if engine.isHearing && !engine.tapped { return "Following the real beat of the music." }
         guard engine.hasGrid else { return "No tempo found in the lyrics, so the light follows the words. Tap along to set it." }
         return "\(Int(engine.bpm.rounded())) BPM, " + (engine.tapped ? "set by you" : "found from the lyrics")
     }
 
     @ViewBuilder
     private var beatSync: some View {
+        if #available(macOS 14.2, *) { Toggle("Listen to the music", isOn: $appState.hearBeat).toggleStyle(.switch) }
         Text(beatSummary).font(.system(size: 11)).foregroundStyle(.secondary)
         HStack {
             Button("Tap to the beat") { appState.tapBeat() }.buttonStyle(.bordered)

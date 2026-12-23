@@ -2,8 +2,7 @@ import Foundation
 
 /// A beat clock for the edge light and covers.
 ///
-/// macOS gives an app no access to the audio a player is making without a Screen Recording permission, so NOCTA can't
-/// listen to the beat directly. Instead it works the tempo out from the lyrics (singers land on the beat, so line starts
+/// When `ear` can hear the music, its real beats are used. Otherwise (no permission, or before macOS 14.2) this works the tempo out from the lyrics (singers land on the beat, so line starts
 /// fall on a regular grid), locks a beat grid to the song's own clock, and lets you correct it: tap along to set the
 /// tempo exactly, and nudge the timing. The grid is evaluated on every frame, so the beam doesn't stutter.
 final class BeatEngine: @unchecked Sendable {
@@ -23,6 +22,16 @@ final class BeatEngine: @unchecked Sendable {
     private var taps: [Double] = []
 
     var hasGrid: Bool { bpm > 0 }
+
+    /// Hears the real beats, where it is allowed to.
+    let ear = MusicEar()
+    var isHearing: Bool { ear.isHearing }
+
+    /// How loud one of five parts of the sound is, from bass (0) to highs (4), or nil when the music can't be heard.
+    func level(_ band: Int, atWall w: Double) -> Double? {
+        guard rate > 0, let step = ear.step(atWall: w - latency + shift - 0.04) else { return nil }
+        return Double(step.levels[band])
+    }
 
     // MARK: Clock
 
@@ -121,6 +130,8 @@ final class BeatEngine: @unchecked Sendable {
     /// 0...1: a hit on every beat that dies away before the next, the strong beat hitting harder.
     func pulse(atWall w: Double) -> Double {
         guard rate > 0 else { return 0 }
+        // The sound is caught on its way out, so it is heard `latency` later. The Timing slider (0.04 at rest) still applies.
+        if !tapped, let step = ear.step(atWall: w - latency + shift - 0.04) { return step.pulse }
         if let b = beatPosition(atWall: w) {
             let whole = floor(b)
             let fraction = b - whole

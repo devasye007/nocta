@@ -92,7 +92,8 @@ struct SystemPlayer: MusicProvider {
                     set t to current track
                     return (name of t) & "|~|" & (artist of t) & "|~|" & (album of t) & "|~|" & (round (ppos * 1000)) & "|~|" & \(duration) & "|~|" & pstate & "|~|" & \(url) & "|~|" & \(art)
                 end tell
-            on error
+            on error number code
+                if code is -1743 then return "not allowed"
                 return ""
             end try
         end if
@@ -102,6 +103,7 @@ struct SystemPlayer: MusicProvider {
 
     func currentPlayback() async throws -> PlaybackSnapshot? {
         let output = try await ScriptRunner.runTimed(readScript)
+        if output.text == "not allowed" { throw PlayerError.notAllowed }
         let parts = output.text.components(separatedBy: "|~|")
         guard parts.count == 8,
               let positionMs = Double(parts[3]),
@@ -131,17 +133,26 @@ struct SystemPlayer: MusicProvider {
     }
 }
 
+/// macOS is not letting NOCTA talk to the player (the Automation permission).
+enum PlayerError: Error { case notAllowed }
+
 struct PlayerBridge {
     /// Prefers an app that is playing; otherwise returns a paused one; nil if neither has a track.
-    func snapshot() async -> LiveSnapshot? {
+    /// `blocked` is the player that macOS won't let NOCTA read, if that is why there is nothing.
+    func snapshot() async -> (live: LiveSnapshot?, blocked: PlayerApp?) {
         var paused: LiveSnapshot?
+        var blocked: PlayerApp?
         for app in PlayerApp.allCases {
-            guard let playback = try? await SystemPlayer(app: app).currentPlayback() else { continue }
-            let live = LiveSnapshot(app: app, playback: playback)
-            if playback.isPlaying { return live }
-            if paused == nil { paused = live }
+            do {
+                guard let playback = try await SystemPlayer(app: app).currentPlayback() else { continue }
+                let live = LiveSnapshot(app: app, playback: playback)
+                if playback.isPlaying { return (live: live, blocked: nil) }
+                if paused == nil { paused = live }
+            } catch PlayerError.notAllowed {
+                if blocked == nil { blocked = app }
+            } catch {}
         }
-        return paused
+        return (live: paused, blocked: paused == nil ? blocked : nil)
     }
 
     func send(_ command: PlayerCommand, to app: PlayerApp) async {

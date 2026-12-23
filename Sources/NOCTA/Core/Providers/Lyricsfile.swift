@@ -5,10 +5,10 @@ enum Lyricsfile {
     private struct RawWord { var text = ""; var start: Double?; var end: Double? }
     private struct RawLine { var text = ""; var start: Double?; var end: Double?; var words: [RawWord] = [] }
 
-    /// The lines, if most of them have word timings; otherwise an empty list.
-    static func parse(_ source: String) -> [LyricLine] {
+    /// The lines. With `needsWords`, an empty list unless most of them have word timings.
+    static func parse(_ source: String, needsWords: Bool = true) -> [LyricLine] {
         let raw = read(source).filter { ($0.start ?? $0.words.first?.start) != nil }
-        guard !raw.isEmpty, raw.filter({ !$0.words.isEmpty }).count * 10 >= raw.count * 6 else { return [] }
+        guard !raw.isEmpty, !needsWords || raw.filter({ !$0.words.isEmpty }).count * 10 >= raw.count * 6 else { return [] }
         var lines: [LyricLine] = []
         for (index, item) in raw.enumerated() {
             let start = item.start ?? item.words[0].start ?? 0
@@ -18,7 +18,7 @@ enum Lyricsfile {
             if words.isEmpty {
                 let tokens = item.text.split(separator: " ").map(String.init)
                 guard !tokens.isEmpty else { continue }
-                lines.append(LyricLine(startTime: start, endTime: end, words: WordTimer.spread(tokens, from: start, over: (end - start) * 0.9)))
+                lines.append(LyricLine(startTime: start, endTime: end, words: WordTimer.spread(tokens, from: start, over: (end - start) * (item.end == nil ? 0.9 : 0.96))))
             } else {
                 lines.append(LyricLine(startTime: min(start, words[0].startTime), endTime: end, words: words, exact: true))
             }
@@ -31,19 +31,21 @@ enum Lyricsfile {
         var result: [LyricWord] = []
         var text = ""
         var start: Double?
+        var marks: [Double] = []
         for (index, part) in parts.enumerated() {
             guard let time = part.start else { continue }
             let next = index + 1 < parts.count ? parts[index + 1].start : nil
             if part.text.hasPrefix(" "), !text.isEmpty, let begun = start {
-                result.append(LyricWord(text: text, startTime: begun, endTime: max(begun, time)))
-                text = ""; start = nil
+                result.append(LyricWord(text: text, startTime: begun, endTime: max(begun, time), marks: marks.count > 2 ? marks : nil))
+                text = ""; start = nil; marks = []
             }
+            marks += [Double(text.count), time]      // the voice reaches this letter now
             text += part.text.trimmingCharacters(in: .whitespaces)
             if start == nil { start = time }
             if part.text.hasSuffix(" ") || index == parts.count - 1, !text.isEmpty, let begun = start {
                 let end = part.end ?? next ?? lineEnd
-                result.append(LyricWord(text: text, startTime: begun, endTime: max(begun + 0.05, end)))
-                text = ""; start = nil
+                result.append(LyricWord(text: text, startTime: begun, endTime: max(begun + 0.05, end), marks: marks.count > 2 ? marks : nil))
+                text = ""; start = nil; marks = []
             }
         }
         return result

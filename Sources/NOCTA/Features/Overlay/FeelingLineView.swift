@@ -410,7 +410,9 @@ private struct FeelingPainter {
         let act = animated ? acts[index] : nil
         let unit = Double(fontSize * scale)
         let wordAge = position - word.startTime
+        // The word arrives whole, the moment it is sung; the tiny ripple across its letters is over in a blink.
         let stagger = min(0.018, max(0.05, word.endTime - word.startTime) * 0.3 / Double(max(1, piece.glyphs.count)))
+        func letterAge(_ i: Int) -> Double { wordAge - Double(i) * stagger }
         let whole = wordMove(act, age: wordAge, unit: unit)
         let tint = color(index, active: active)
 
@@ -429,7 +431,7 @@ private struct FeelingPainter {
 
         func paintLetters(_ inner: GraphicsContext) {
             for (i, glyph) in piece.glyphs.enumerated() {
-                let age = wordAge - Double(i) * stagger
+                let age = letterAge(i)
                 guard age >= 0 else { continue }
                 let x = Double((glyph.x - piece.width / 2) * scale)
                 let m = move(letter: i, of: piece.glyphs.count, word: index, act: act, age: age, unit: unit, isKey: isKey)
@@ -470,7 +472,7 @@ private struct FeelingPainter {
                 paintLetters(layer)
             }
         }
-        for (i, glyph) in piece.glyphs.enumerated() where place.ghost > 0.01 && wordAge - Double(i) * stagger < 0 {
+        for (i, glyph) in piece.glyphs.enumerated() where place.ghost > 0.01 && letterAge(i) < 0 {
             var resolved = glyph.text
             resolved.shading = .color(.white)
             stamp(ghost, resolved, x: Double((glyph.x - piece.width / 2) * scale), move: Move(), scale: scale)

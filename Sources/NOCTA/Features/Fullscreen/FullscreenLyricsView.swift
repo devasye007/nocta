@@ -64,6 +64,13 @@ struct FullscreenLyricsView: View {
             Color.black
             if stageMounted { foldingStage }
             lyricsLayer
+                .opacity(appState.interlude == nil ? 1 : 0)
+                .animation(.easeOut(duration: appState.interlude == nil ? 0.1 : 0.7), value: appState.interlude == nil)
+            if let interlude = appState.interlude {
+                InterludeLayer(interlude: interlude)
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .id(interlude.from)
+            }
             EdgeBeamView(geometry: geometry, primary: beamPrimary, secondary: beamSecondary,
                          intensity: appState.beamIntensity, width: appState.beamWidth, glow: appState.beamGlow,
                          mode: BeamMode(rawValue: appState.beamMode) ?? .travel,
@@ -74,7 +81,7 @@ struct FullscreenLyricsView: View {
         .coordinateSpace(name: "fullscreen")
         .onPreferenceChange(ThumbFrameKey.self) { thumbFrame = $0 }
         .onReceive(NotificationCenter.default.publisher(for: .noctaMouseMoved)) { _ in revealControls() }
-        .onAppear { cover.load(appState.currentTrack.artworkURL); revealControls() }
+        .onAppear { sceneEngine.start(); cover.load(appState.currentTrack.artworkURL); revealControls() }
         .onValueChange(of: appState.currentTrack.artworkURL) { url in cover.load(url) }
         .onValueChange(of: appState.currentTrack.id) { _ in
             oldCover = cover.image
@@ -101,7 +108,7 @@ struct FullscreenLyricsView: View {
                 LyricVisualsView(model: visuals, targets: targets, accent: accent, secondary: secondary)
             }
             // Covers that morph on their own (Codestyle, Microdots, Stitch) need no extra mixing.
-            if let start = changeStart, mode != .scene, mode != .codestyle, mode != .microdots, mode != .stitch {
+            if sceneEngine.coverState == .failed, let start = changeStart, mode != .scene, mode != .codestyle, mode != .microdots, mode != .stitch {
                 TrackTransitionView(start: start, old: oldCover, accent: accent, secondary: secondary)
             }
         }
@@ -149,8 +156,21 @@ struct FullscreenLyricsView: View {
         return scenes.scene(for: lines, moods: appState.lineMoods, revision: appState.moodRevision, at: index).shader
     }
 
+    /// The album cover drawn by the graphics chip; the older SwiftUI versions below only stand in if that can't start.
     @ViewBuilder
     private var backdrop: some View {
+        if mode != .scene, sceneEngine.coverState != .failed {
+            if let pipeline = sceneEngine.coverPipeline, let queue = sceneEngine.queue {
+                CoverBackdrop(mode: mode, cover: cover, tones: appState.currentTrack.artworkColors, beat: beat, pipeline: pipeline, queue: queue)
+                if mode == .headliner { HeadlineRows(title: appState.currentTrack.title) }
+            }
+        } else {
+            drawnBackdrop
+        }
+    }
+
+    @ViewBuilder
+    private var drawnBackdrop: some View {
         switch mode {
         case .original:
             MotionArtwork(cover: cover, track: appState.currentTrack, beat: beat)
@@ -164,7 +184,6 @@ struct FullscreenLyricsView: View {
             CoverStitchView(cover: cover, track: appState.currentTrack, beat: beat)
         case .scene:
             ZStack {
-                Color.clear.onAppear { sceneEngine.start() }
                 RadialGradient(colors: [accent.opacity(0.24), .clear], center: UnitPoint(x: 0.5, y: 0.55), startRadius: 0, endRadius: geometry.size.width * 0.6)
                 RadialGradient(colors: [secondary.opacity(0.16), .clear], center: .bottomLeading, startRadius: 0, endRadius: geometry.size.width * 0.5)
                 if let pipeline = sceneEngine.pipeline, let queue = sceneEngine.queue {
@@ -198,9 +217,7 @@ struct FullscreenLyricsView: View {
             if let current = lines.current {
                 LyricLineView(words: current.words, fontSize: fontSize).id(current.id).transition(.opacity)
             } else {
-                Text(appState.statusMessage ?? "♪")
-                    .font(appState.typeface.font(size: fontSize * 0.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.5))
+                Color.clear.frame(height: 1)   // `InterludeLayer` fills the screen
             }
             if !lineLevel, let next = lines.next {
                 Text(next.text)
@@ -397,8 +414,11 @@ struct FullscreenLyricsView: View {
         Text("Right shows words earlier, left later. Speaker or headphone delay found: \(String(format: "%.2f", appState.outputLatency)) s.")
             .font(.system(size: 11)).foregroundStyle(.secondary)
         if !appState.currentTrack.lyrics.isEmpty {
-            Text(appState.hasExactTiming ? "This song has real word-by-word timing." : "Only line timing exists for this song, so words are estimated.")
+            Text(appState.hasExactTiming ? "This song has real word-by-word timing." : "Only line timing exists for this song, so the letters inside each line are estimated.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
+            if appState.lyricSource == LrcRedClient.name, let site = URL(string: "https://lrc.red") {
+                Link("Lyrics from lrc.red", destination: site).font(.system(size: 11))
+            }
         }
         heading("Backdrop darkness")
         Slider(value: $appState.backdropDim, in: 0...1).tint(accent)
