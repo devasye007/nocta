@@ -1,10 +1,12 @@
 import Foundation
 
-/// Fetches time-synced lyrics from LRCLIB (line-level timing) and estimates word timing inside each line.
+/// Fetches time-synced lyrics from LRCLIB: real word timings where it has them, otherwise line timings with the words estimated.
 struct LRCLibClient {
     private struct Entry: Decodable {
         let syncedLyrics: String?
         let duration: Double?
+        let hasWordSync: Bool?
+        let lyricsfile: String?
     }
 
     func fetch(title: String, artist: String, album: String?, duration: TimeInterval) async -> [LyricLine] {
@@ -18,19 +20,49 @@ struct LRCLibClient {
             }
         }
 
-        var lrc: String?
+        var found: Entry?
         for attempt in attempts {
-            lrc = await exact(title: attempt.title, artist: attempt.artist, album: attempt.album, duration: duration)
-            if lrc != nil { break }
+            found = await exact(title: attempt.title, artist: attempt.artist, album: attempt.album, duration: duration)
+            if found != nil { break }
         }
+        let results = await search([URLQueryItem(name: "track_name", value: cleanTitle), URLQueryItem(name: "artist_name", value: firstArtist)])
+        if let best = Self.agreed([found].compactMap { $0 } + results, duration: duration) { return best }
+        if let words = Self.wordSynced(found) { return words }
+        if let lrc = found?.syncedLyrics, !lrc.isEmpty { return Self.parse(lrc, trackDuration: duration) }
+
+        var lrc = pick(results, duration: duration)
         if lrc == nil {
-            lrc = await search([URLQueryItem(name: "track_name", value: cleanTitle), URLQueryItem(name: "artist_name", value: firstArtist)], duration: duration)
-        }
-        if lrc == nil {
-            lrc = await search([URLQueryItem(name: "q", value: "\(cleanTitle) \(firstArtist)")], duration: duration)
+            lrc = pick(await search([URLQueryItem(name: "q", value: "\(cleanTitle) \(firstArtist)")]), duration: duration)
         }
         guard let lrc else { return [] }
         return Self.parse(lrc, trackDuration: duration)
+    }
+
+    /// LRCLIB holds many uploads of a song, some timed for a different cut. Trust the start time most uploads of this length
+    /// agree on, and among those prefer real word timings, then the closest length.
+    private static func agreed(_ entries: [Entry], duration: TimeInterval) -> [LyricLine]? {
+        guard duration > 0 else { return nil }
+        var pool: [(lines: [LyricLine], start: Double, words: Bool, gap: Double)] = []
+        for entry in entries {
+            let gap = abs((entry.duration ?? duration) - duration)
+            guard gap <= 2.5 else { continue }
+            let words = wordSynced(entry)
+            let lines = words ?? entry.syncedLyrics.map { parse($0, trackDuration: duration) } ?? []
+            guard let start = lines.first?.startTime else { continue }
+            pool.append((lines: lines, start: start, words: words != nil, gap: gap))
+        }
+        func votes(_ start: Double) -> Int { pool.filter { abs($0.start - start) <= 0.8 }.count }
+        guard let most = pool.map({ votes($0.start) }).max(),
+              let anchor = pool.filter({ votes($0.start) == most }).min(by: { $0.gap < $1.gap }) else { return nil }
+        let group = pool.filter { abs($0.start - anchor.start) <= 0.8 }
+        let timed = group.filter { $0.words }
+        return (timed.isEmpty ? group : timed).min(by: { $0.gap < $1.gap })?.lines
+    }
+
+    private static func wordSynced(_ entry: Entry?) -> [LyricLine]? {
+        guard let entry, entry.hasWordSync == true, let file = entry.lyricsfile else { return nil }
+        let lines = Lyricsfile.parse(file)
+        return lines.isEmpty ? nil : lines
     }
 
     private func request(_ path: String, _ items: [URLQueryItem]) async -> Data? {
@@ -44,20 +76,23 @@ struct LRCLibClient {
         return data
     }
 
-    private func exact(title: String, artist: String, album: String?, duration: TimeInterval) async -> String? {
+    private func exact(title: String, artist: String, album: String?, duration: TimeInterval) async -> Entry? {
         var items = [URLQueryItem(name: "track_name", value: title), URLQueryItem(name: "artist_name", value: artist)]
         if let album, !album.isEmpty { items.append(URLQueryItem(name: "album_name", value: album)) }
         if duration > 0 { items.append(URLQueryItem(name: "duration", value: String(Int(duration.rounded())))) }
         guard let data = await request("get", items),
               let entry = try? JSONDecoder().decode(Entry.self, from: data),
-              let lrc = entry.syncedLyrics, !lrc.isEmpty else { return nil }
-        return lrc
+              !(entry.syncedLyrics ?? "").isEmpty || entry.hasWordSync == true else { return nil }
+        return entry
+    }
+
+    private func search(_ items: [URLQueryItem]) async -> [Entry] {
+        guard let data = await request("search", items) else { return [] }
+        return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
     }
 
     /// Search results are only accepted if their length is close to the playing track's, so we don't show the wrong song's lyrics.
-    private func search(_ items: [URLQueryItem], duration: TimeInterval) async -> String? {
-        guard let data = await request("search", items),
-              let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return nil }
+    private func pick(_ entries: [Entry], duration: TimeInterval) -> String? {
         let candidates = entries.filter { !($0.syncedLyrics ?? "").isEmpty }
         guard duration > 0 else { return candidates.first?.syncedLyrics }
         func gap(_ entry: Entry) -> Double { abs((entry.duration ?? duration) - duration) }
@@ -89,21 +124,21 @@ struct LRCLibClient {
         }
         stamped.sort { $0.time < $1.time }
 
+        func gap(after index: Int) -> Double {
+            let time = stamped[index].time
+            return (index + 1 < stamped.count ? stamped[index + 1].time : (trackDuration > time ? trackDuration : time + 4)) - time
+        }
+        let pace = WordTimer.pace(stamped.indices.filter { !stamped[$0].text.isEmpty }.map {
+            (tokens: stamped[$0].text.split(separator: " ").map(String.init), gap: gap(after: $0))
+        })
+
         var lines: [LyricLine] = []
         for (index, entry) in stamped.enumerated() where !entry.text.isEmpty {
-            let nextTime = index + 1 < stamped.count ? stamped[index + 1].time : (trackDuration > entry.time ? trackDuration : entry.time + 4)
+            let length = gap(after: index)
             let tokens = entry.text.split(separator: " ").map(String.init)
             guard !tokens.isEmpty else { continue }
-            let weights = tokens.map { Double($0.count + 1) }
-            let totalWeight = weights.reduce(0, +)
-            let sung = min(max(nextTime - entry.time, 0.5), max(1.2, totalWeight * 0.09))
-            var cursor = entry.time
-            let words = zip(tokens, weights).map { token, weight -> LyricWord in
-                let length = sung * weight / totalWeight
-                defer { cursor += length }
-                return LyricWord(text: token, startTime: cursor, endTime: cursor + length)
-            }
-            lines.append(LyricLine(startTime: entry.time, endTime: nextTime, words: words))
+            let words = WordTimer.spread(tokens, from: entry.time, over: WordTimer.sungLength(tokens, gap: length, pace: pace))
+            lines.append(LyricLine(startTime: entry.time, endTime: entry.time + length, words: words))
         }
         return lines
     }

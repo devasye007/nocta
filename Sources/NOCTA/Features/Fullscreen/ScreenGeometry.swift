@@ -74,13 +74,16 @@ struct EdgeBeamView: View {
     var intensity: Double = 0.9
     var width: Double = 4
     var glow: Double = 14
-    var pulse: Double = 0
     var mode: BeamMode = .travel
+    /// The beam follows this beat clock frame by frame; nil means no pulsing.
+    var beat: BeatEngine? = nil
+    /// How intense the lyric is right now (0...1); strong lines make the beam hit harder.
+    var energy: Double = 0.5
 
     private let period: Double = 7
 
     /// Strokes pieces with a blurred glow underneath and a bright core on top.
-    private func paint(_ context: inout GraphicsContext, _ items: [(Path, Color, Double, Double)]) {
+    private func paint(_ context: inout GraphicsContext, _ items: [(Path, Color, Double, Double)], pulse: Double) {
         if glow > 0.5 {
             context.drawLayer { layer in
                 layer.addFilter(.blur(radius: glow * (1 + 0.4 * pulse)))
@@ -97,38 +100,51 @@ struct EdgeBeamView: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-            Canvas { context, _ in
+            // Read the beat here, then draw on a background thread so the light never holds up the lyrics.
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let strength = 0.6 + 0.8 * energy
+            let pulse = min(1.1, (beat?.pulse(atWall: t) ?? 0) * strength)
+            let ripple: [Double] = mode == .dance ? (0..<44).map { min(1.1, (beat?.pulse(atWall: t - Double($0) * 0.012) ?? 0) * strength) } : []
+            let beats = beat?.beatPosition(atWall: t)
+            let tempo = beat?.bpm ?? 0
+            Canvas(rendersAsynchronously: true) { context, _ in
                 guard intensity > 0.01 else { return }
                 let path = geometry.edgePath()
-                let t = timeline.date.timeIntervalSinceReferenceDate
                 let boost = 1 + 0.7 * pulse
                 let lineWidth = width * (1 + 0.45 * pulse)
 
                 switch mode {
                 case .travel:
-                    let head = (t / period).truncatingRemainder(dividingBy: 1)
+                    // With a beat grid the beam crosses the screen in whole beats, so it passes a corner on the beat.
+                    var head = (t / period).truncatingRemainder(dividingBy: 1)
+                    if let beats {
+                        let lap = beats / (tempo < 90 ? 8 : 16)
+                        head = lap - floor(lap)
+                    }
                     context.stroke(path, with: .color(primary.opacity(min(1, 0.14 * intensity))), lineWidth: 1.5)
                     let beams: [(Double, Color, Double)] = [(head, primary, 1.0), (head + 0.5, secondary, 0.65)]
                     for (position, color, strength) in beams {
                         let level = strength * intensity * boost
                         let items = slices(of: path, head: position, length: 0.18).map { ($0.0, color, $0.1 * level, lineWidth) }
-                        paint(&context, items)
+                        paint(&context, items, pulse: pulse)
                     }
                 case .steady:
                     let breathe = 0.78 + 0.22 * sin(t * 1.1)
-                    let level = intensity * breathe * (0.7 + 0.6 * pulse)
-                    paint(&context, [(path, primary, level, lineWidth)])
+                    let level = intensity * (0.9 + 0.1 * breathe) * (0.4 + 0.8 * pulse)
+                    paint(&context, [(path, primary, level, lineWidth)], pulse: pulse)
                     context.stroke(path, with: .color(secondary.opacity(min(1, level * 0.35))), style: StrokeStyle(lineWidth: lineWidth * 0.5, dash: [18, 26], dashPhase: CGFloat(t * 30)))
                 case .dance:
-                    let n = 44
+                    let n = ripple.count
                     var items: [(Path, Color, Double, Double)] = []
                     for i in 0..<n {
                         let wave = 0.5 + 0.5 * sin(t * 3.2 + Double(i) * 0.8 + Double((i * 7) % 5))
-                        let level = (0.16 + 0.84 * wave * (0.3 + 0.7 * pulse)) * intensity
+                        // Each beat ripples round the edge: every piece shows the beat from a moment earlier than the last.
+                        let local = ripple[i]
+                        let level = (0.14 + 0.86 * (0.2 * wave + 0.8 * local)) * intensity
                         let piece = path.trimmedPath(from: Double(i) / Double(n), to: Double(i + 1) / Double(n) - 0.002)
                         items.append((piece, i % 2 == 0 ? primary : secondary, level, width * (0.6 + 0.9 * level)))
                     }
-                    paint(&context, items)
+                    paint(&context, items, pulse: pulse)
                 }
             }
         }

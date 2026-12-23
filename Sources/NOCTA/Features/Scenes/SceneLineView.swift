@@ -9,6 +9,7 @@ struct SceneLineView: View {
     let position: TimeInterval
     let fontSize: CGFloat
     let accent: Color
+    var performance: LinePerformance? = nil
 
     private func rnd(_ i: Int, _ salt: Int) -> Double {
         let x = sin(Double(i) * 12.9898 + Double(salt) * 78.233) * 43758.5453
@@ -16,6 +17,60 @@ struct SceneLineView: View {
     }
 
     var body: some View {
+        if let performance {
+            let acts = WordAct.acts(for: words, mood: performance.mood)
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
+                let now = timeline.date.timeIntervalSinceReferenceDate
+                picture(position: performance.clock.position(at: now), now: now, pulse: performance.clock.beat.pulse(atWall: now),
+                        acts: performance.animated ? acts : [])
+            }
+        } else {
+            picture(position: position, now: 0, pulse: 0, acts: [])
+        }
+    }
+
+    /// Draws a word performing its act (or moving with the feeling of the line, when it names no action).
+    private func perform(_ context: GraphicsContext, _ label: GraphicsContext.ResolvedText, at point: CGPoint, index: Int, act: WordAct?,
+                         age: Double, isActive: Bool, textSize: Double, now: Double, pulse: Double) {
+        guard let performance, performance.animated, age >= 0 else {
+            context.draw(label, at: point, anchor: .center)
+            return
+        }
+        let t = now.truncatingRemainder(dividingBy: 10_000)
+        let area = label.measure(in: CGSize(width: 10_000, height: 10_000))
+        var c = context
+        guard let act else {
+            let m = MoodExpression(mood: performance.mood, keyEmotion: nil, index: index, isActive: isActive, progress: min(1, age / 0.4),
+                                   size: CGFloat(textSize), t: t, pulse: pulse, animated: true).motion
+            c.translateBy(x: point.x + CGFloat(m.x), y: point.y + CGFloat(m.y))
+            c.rotate(by: .degrees(m.rotate))
+            c.scaleBy(x: CGFloat(m.scale), y: CGFloat(m.scale))
+            c.draw(label, at: .zero, anchor: .center)
+            return
+        }
+        let p = WordStage.pose(act, age: age, t: t, u: textSize, pulse: pulse)
+        c.translateBy(x: point.x + CGFloat(p.x), y: point.y + CGFloat(p.y))
+        c.rotate(by: .degrees(p.rotation))
+        c.scaleBy(x: CGFloat(p.sx), y: CGFloat(p.sy))
+        c.opacity *= min(1, max(0, p.alpha))
+        if act == .shatter && age >= 0.16 {
+            let box = CGRect(x: -area.width / 2, y: -area.height / 2, width: area.width, height: area.height)
+            for i in 0..<WordStage.shardCount {
+                let s = WordStage.shardPose(i, age: age, u: textSize)
+                var piece = c
+                piece.translateBy(x: CGFloat(s.x), y: CGFloat(s.y))
+                piece.rotate(by: .degrees(s.rotation))
+                piece.opacity *= s.alpha
+                piece.clip(to: WordStage.shard(i, in: box))
+                piece.draw(label, at: .zero, anchor: .center)
+            }
+        } else {
+            c.draw(label, at: .zero, anchor: .center)
+        }
+        WordStage.particles(c, act, width: Double(area.width), unit: textSize, age: age)
+    }
+
+    private func picture(position: Double, now: Double, pulse: Double, acts: [WordAct?]) -> some View {
         Canvas { context, size in
             let n = words.count
             guard n > 0 else { return }
@@ -69,10 +124,13 @@ struct SceneLineView: View {
                     context.fill(Path(ellipseIn: CGRect(x: p.x - 12, y: p.y - 12, width: 24, height: 24)), with: .color(accent.opacity(i == active ? 0.5 : 0.22)))
                 }
                 context.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: .color(lit ? Color.white : Color.white.opacity(0.35)))
-                let label = context.resolve(Text(words[i].text).font(.system(size: textSize, weight: i == active ? .bold : .medium)).foregroundColor(lit ? Color.white : Color.white.opacity(0.4)))
+                let act: WordAct? = acts.indices.contains(i) ? acts[i] : nil
+                let ink: Color = lit ? WordStage.tint(act) : Color.white.opacity(0.4)
+                let label = context.resolve(Text(words[i].text).font(.system(size: textSize, weight: i == active ? .bold : .medium)).foregroundColor(ink))
                 let above = kind != .web && i % 2 == 1
                 let dy = kind == .web ? (p.y < h / 2 ? -textSize * 1.1 : textSize * 1.1) : (above ? -textSize * 1.3 : textSize * 1.3)
-                context.draw(label, at: CGPoint(x: p.x, y: p.y + dy), anchor: .center)
+                perform(context, label, at: CGPoint(x: p.x, y: p.y + dy), index: i, act: act,
+                        age: position - words[i].startTime, isActive: i == active, textSize: textSize, now: now, pulse: pulse)
             }
         }
         .frame(maxWidth: .infinity)

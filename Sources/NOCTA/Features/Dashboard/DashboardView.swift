@@ -307,9 +307,11 @@ struct DashboardView: View {
 
     private func lyricBlock(_ style: LyricStyle) -> some View {
         VStack(spacing: 14) {
-            if appState.isPlaying, let line = appState.currentLine {
+            if fullscreenController.isActive {
+                Color.clear   // hidden behind full screen; animating here would only slow the lyrics down
+            } else if appState.isPlaying, let line = appState.currentLine {
                 LyricLineView(words: line.words, fontSize: 46, styleOverride: style)
-                    .id(line.id)
+                    .id(style == .feeling ? "feeling" : line.id)   // Feeling films its own cuts between lines
                     .transition(.opacity)
                 if !style.isLineLevel, let next = appState.nextLine {
                     Text(next.text).font(serif(18)).foregroundStyle(Ink.paper.opacity(0.32)).lineLimit(1)
@@ -319,7 +321,7 @@ struct DashboardView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .animation(.easeInOut(duration: 0.35), value: appState.currentLine?.id)
+        .animation(.easeOut(duration: 0.12), value: appState.currentLine?.id)
     }
 
     private func styleTile(_ style: LyricStyle, index: Int) -> some View {

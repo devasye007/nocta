@@ -1,19 +1,37 @@
 import SwiftUI
 
 /// Imagery NOCTA can conjure from the words of a lyric.
-enum LyricTheme: CaseIterable, Hashable {
-    case night, rain, fire, love, ocean, sun, city, dance
+enum LyricTheme: String, CaseIterable, Hashable {
+    case night, rain, fire, love, ocean, sun, city, dance, snow, storm
+
+    /// Its number in the scene shaders.
+    var shader: Int {
+        switch self {
+        case .night: 0
+        case .rain: 1
+        case .fire: 2
+        case .love: 3
+        case .ocean: 4
+        case .sun: 5
+        case .city: 6
+        case .dance: 7
+        case .snow: 8
+        case .storm: 9
+        }
+    }
 
     var keywords: Set<String> {
         switch self {
-        case .night: ["night", "nights", "midnight", "moon", "moonlight", "star", "stars", "dark", "darkness", "sky", "dream", "dreams", "dreaming", "sleep", "shadow", "shadows", "evening", "tonight"]
-        case .rain: ["rain", "raining", "tears", "tear", "cry", "crying", "storm", "pour", "pouring", "drops", "thunder", "cloud", "clouds", "weep"]
-        case .fire: ["fire", "burn", "burning", "flame", "flames", "heat", "hot", "spark", "sparks", "smoke", "ashes", "blaze", "inferno"]
-        case .love: ["love", "loving", "heart", "hearts", "kiss", "kisses", "baby", "darling", "lover", "romance", "desire", "touch"]
-        case .ocean: ["ocean", "sea", "wave", "waves", "water", "drown", "swim", "shore", "river", "tide", "sail", "beach", "blue", "deep"]
-        case .sun: ["sun", "sunshine", "sunlight", "gold", "golden", "light", "shine", "shining", "morning", "daylight", "summer", "bright", "glow", "horizon", "sunrise", "dawn"]
-        case .city: ["city", "street", "streets", "car", "cars", "drive", "driving", "road", "highway", "neon", "lights", "town", "downtown", "ride", "taxi", "traffic"]
-        case .dance: ["dance", "dancing", "party", "club", "jump", "move", "moving", "crowd", "floor", "rhythm", "beat", "bass", "groove", "music", "sing", "sound", "hands"]
+        case .night: ["night", "nights", "midnight", "moon", "moonlight", "star", "stars", "dark", "darkness", "sky", "dream", "dreams", "dreaming", "sleep", "shadow", "shadows", "evening", "tonight", "universe", "space", "planet", "mountain", "mountains", "lake", "chand", "raat", "sitare", "khwab"]
+        case .rain: ["rain", "raining", "tears", "tear", "cry", "crying", "pour", "pouring", "drops", "weep", "window", "umbrella", "wet", "baarish", "barsaat", "aansu"]
+        case .fire: ["fire", "burn", "burning", "flame", "flames", "heat", "hot", "spark", "sparks", "smoke", "ashes", "blaze", "inferno", "hell", "devil", "lit", "aag", "jal"]
+        case .love: ["love", "loving", "heart", "hearts", "kiss", "kisses", "baby", "darling", "lover", "romance", "desire", "touch", "rose", "roses", "flower", "flowers", "candle", "candles", "dil", "pyaar", "pyar", "ishq", "mohabbat"]
+        case .ocean: ["ocean", "sea", "wave", "waves", "water", "drown", "swim", "shore", "river", "tide", "sail", "beach", "deep", "island", "boat", "ship", "samundar"]
+        case .sun: ["sun", "sunshine", "sunlight", "gold", "golden", "light", "shine", "shining", "morning", "daylight", "summer", "bright", "glow", "horizon", "sunrise", "dawn", "sunset", "cloud", "clouds", "heaven", "fly", "flying", "angel", "suraj", "aasman"]
+        case .city: ["city", "street", "streets", "car", "cars", "drive", "driving", "road", "highway", "neon", "lights", "town", "downtown", "ride", "taxi", "traffic", "corner", "york", "paris", "london", "tokyo", "mumbai", "delhi"]
+        case .dance: ["dance", "dancing", "party", "club", "jump", "move", "moving", "crowd", "floor", "rhythm", "beat", "bass", "groove", "music", "sing", "sound", "hands", "stage", "dj", "radio", "song", "nach", "nacho"]
+        case .snow: ["snow", "snowing", "winter", "ice", "icy", "cold", "frozen", "freeze", "freezing", "december", "christmas", "frost"]
+        case .storm: ["storm", "storms", "thunder", "lightning", "hurricane", "tornado", "flood", "wreck", "shipwreck", "toofan"]
         }
     }
 }
@@ -59,7 +77,7 @@ struct LyricVisualsView: View {
                     guard amount > 0.01 else { continue }
                     switch theme {
                     case .night: painter.night(&context, amount)
-                    case .rain: painter.rain(&context, amount)
+                    case .snow, .storm, .rain: painter.rain(&context, amount)
                     case .fire: painter.fire(&context, amount)
                     case .love: painter.love(&context, amount)
                     case .ocean: painter.ocean(&context, amount)

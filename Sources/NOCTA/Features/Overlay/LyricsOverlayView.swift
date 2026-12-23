@@ -34,7 +34,7 @@ struct LyricsOverlayView: View {
             if appState.showTrackInfo {
                 Text("\(appState.currentTrack.artist.uppercased())  ·  \(appState.currentTrack.title.uppercased())")
                     .font(.system(size: 9, weight: .semibold))
-                    .tracking(2.2)
+                    .letterSpacing(2.2)
                     .foregroundStyle(.white.opacity(0.42))
             }
         }
@@ -49,11 +49,11 @@ struct LyricsOverlayView: View {
             HStack {
                 Label("NOCTA", systemImage: "waveform")
                     .font(.system(size: 10, weight: .bold))
-                    .tracking(2)
+                    .letterSpacing(2)
                     .foregroundStyle(accent)
                 Text("LIVE LYRICS")
                     .font(.system(size: 8, weight: .bold))
-                    .tracking(1.5)
+                    .letterSpacing(1.5)
                     .foregroundStyle(.white.opacity(0.42))
                 Spacer()
                 Button("Minimal") { overlay.showMinimal() }.buttonStyle(.plain).font(.system(size: 10))

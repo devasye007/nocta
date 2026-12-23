@@ -5,7 +5,6 @@ struct MenuBarView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var overlayController: OverlayController
     @EnvironmentObject private var fullscreenController: FullscreenController
-    @Environment(\.openWindow) private var openWindow
 
     private func playerDot(_ name: String) -> some View {
         let active = appState.livePlayerName == name
@@ -52,11 +51,7 @@ struct MenuBarView: View {
             }.buttonStyle(.bordered)
             DisclosureGroup("Edge light") { BeamControls().padding(.top, 6) }
             Divider()
-            Button("Open NOCTA") {
-                NSApp.setActivationPolicy(.regular)
-                openWindow(id: "main")
-                NSApp.activate(ignoringOtherApps: true)
-            }
+            Button("Open NOCTA") { AppShell.shared.openMainWindow() }
             Button("Show lyrics") { overlayController.showControl() }
             Button("Full screen lyrics") { fullscreenController.show() }
             Button("Hide lyrics") { overlayController.hide() }

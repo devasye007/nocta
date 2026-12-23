@@ -10,7 +10,10 @@ final class AppState: ObservableObject {
     @Published var currentTrackID = UserDefaults.standard.string(forKey: "nocta.currentTrackID") ?? DemoTrack.library[0].id {
         didSet { UserDefaults.standard.set(currentTrackID, forKey: "nocta.currentTrackID") }
     }
-    @Published var playbackPosition: TimeInterval = 0
+    /// Moves 20 times a second, so it is deliberately not @Published: that would redraw every open window each time and make
+    /// the animations stutter. `announceProgress` tells the views when a line or word changes, or a quarter second has passed;
+    /// anything that animates reads the song clock on its own frames.
+    var playbackPosition: TimeInterval = 0
     @Published var selectedStyle = UserDefaults.standard.string(forKey: "nocta.selectedStyle") ?? "Kinetic" {
         didSet { UserDefaults.standard.set(selectedStyle, forKey: "nocta.selectedStyle") }
     }
@@ -128,11 +131,143 @@ final class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(coverMode, forKey: "nocta.coverMode") }
     }
 
-    /// A 0...1 kick that peaks as each word starts and fades away, used to make the beam and cover move with the lyrics.
-    var beatPulse: Double {
-        guard let line = currentLine else { return 0 }
-        let start = currentWord?.startTime ?? line.startTime
-        return exp(-max(0, lyricPosition - start) * 4.5)
+    /// The beat clock the edge light and covers follow (tempo worked out from the lyrics, or tapped in by hand).
+    let beat = BeatEngine()
+    /// Bumped whenever the beat grid is rebuilt, so the beat controls refresh.
+    @Published var beatRevision = 0
+    /// Seconds the beam is nudged earlier (+) or later (-) against the music.
+    @Published var beamShift = UserDefaults.standard.object(forKey: "nocta.beamShift") as? Double ?? 0.04 {
+        didSet { UserDefaults.standard.set(beamShift, forKey: "nocta.beamShift"); beat.shift = beamShift }
+    }
+    /// Lets the feeling of the lyrics tint and steer the visuals.
+    @Published var moodVisuals = UserDefaults.standard.object(forKey: "nocta.moodVisuals") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(moodVisuals, forKey: "nocta.moodVisuals") }
+    }
+
+    private var lastTick = Date()
+    private var announced: (line: Double, word: Int, slot: Int) = (-1, -1, -1)
+
+    private func announceProgress() {
+        let next = (line: currentLine?.startTime ?? -1, word: currentWordIndex, slot: Int(playbackPosition * 4))
+        guard next != announced else { return }
+        announced = next
+        objectWillChange.send()
+    }
+
+    private var beatKey = ""
+    private var moodKey = ""
+    private var moodStore: [LineMood] = []
+
+    /// 0...1 kick on every beat of the song (see `BeatEngine`).
+    var beatPulse: Double { beat.pulse(atWall: Date.timeIntervalSinceReferenceDate) }
+
+    private func refreshBeat(wall: Double) {
+        let track = currentTrack
+        let key = "\(track.id)#\(track.lyrics.count)"
+        if key != beatKey {
+            beatKey = key
+            beat.configure(trackID: track.id, lines: track.lyrics)
+            beatRevision += 1
+            readLyrics(of: track, key: key)
+        }
+        beat.update(position: playbackPosition, playing: isPlaying, wall: wall)
+    }
+
+    func tapBeat() {
+        beat.tap(atWall: Date.timeIntervalSinceReferenceDate)
+        beatRevision += 1
+    }
+
+    func resetBeat() {
+        beat.resetToAutomatic(lines: currentTrack.lyrics)
+        beatRevision += 1
+    }
+
+    /// True once the on-device language model has read this song (otherwise the feelings come from word lists).
+    @Published var lyricsUnderstood = false
+    /// Changes whenever the feelings of the song are worked out again.
+    @Published private(set) var moodRevision = 0
+    private var readingTask: Task<Void, Never>?
+    private var looseMoods: [String: LineMood] = [:]
+
+    private func readLyrics(of track: DemoTrack, key: String) {
+        readingTask?.cancel()
+        lyricsUnderstood = false
+        guard !track.lyrics.isEmpty else { return }
+        let lines = track.lyrics
+        let texts = lines.map(\.text)
+        readingTask = Task {
+            // Worked out off the main thread, so the lyrics never hitch when a song starts.
+            let moods = await Task.detached(priority: .userInitiated) { LyricMoodAnalyzer.analyze(lines) }.value
+            guard !Task.isCancelled, key == self.beatKey else { return }
+            self.moodStore = moods
+            self.moodRevision += 1
+            self.moodKey = key
+            await LyricReader.read(title: track.title, artist: track.artist, lines: texts) { readings in
+                self.apply(readings, to: texts, key: key)
+            }
+        }
+    }
+
+    private func apply(_ readings: [String: LyricReader.Reading], to texts: [String], key: String) {
+        guard key == beatKey else { return }
+        var moods = lineMoods
+        guard key == moodKey, moods.count == texts.count else { return }
+        for (index, text) in texts.enumerated() {
+            guard let reading = readings[text], let emotion = Emotion(rawValue: reading.emotion) else { continue }
+            moods[index].emotion = emotion
+            moods[index].arousal = reading.energy
+            moods[index].keyWord = reading.keyWord
+            moods[index].scene = reading.scene.flatMap { LyricTheme(rawValue: $0) }
+            moods[index].acts = reading.acts.compactMapValues { WordAct(rawValue: $0) }
+            // Keep bright and dark in step with the feeling the model chose.
+            let strength = max(0.35, abs(moods[index].valence))
+            switch emotion {
+            case .joy, .love, .hype: moods[index].valence = strength
+            case .sadness, .anger: moods[index].valence = -strength
+            case .longing: moods[index].valence = min(moods[index].valence, -0.15)
+            case .calm: moods[index].valence = max(moods[index].valence, 0.1)
+            }
+        }
+        moodStore = moods
+        moodRevision += 1
+        lyricsUnderstood = true
+    }
+
+    /// The feeling of any line, including ones from the built-in preview song.
+    func feeling(of words: [LyricWord]) -> LineMood {
+        if let known = mood(forLineStartingAt: words.first?.startTime),
+           let line = currentTrack.lyrics.first(where: { $0.startTime == words.first?.startTime }), line.words == words { return known }
+        let text = words.map(\.text).joined(separator: " ")
+        if let saved = looseMoods[text] { return saved }
+        let line = LyricLine(startTime: words.first?.startTime ?? 0, endTime: words.last?.endTime ?? 1, words: words)
+        let fresh = LyricMoodAnalyzer.analyze([line]).first ?? LineMood.neutral
+        looseMoods[text] = fresh
+        return fresh
+    }
+
+    /// The feeling of every line of the current song, worked out once per song.
+    var lineMoods: [LineMood] {
+        let track = currentTrack
+        return moodKey == "\(track.id)#\(track.lyrics.count)" ? moodStore : []
+    }
+
+    /// The feeling of the line that starts at the given time.
+    func mood(forLineStartingAt start: Double?) -> LineMood? {
+        guard let start else { return nil }
+        let moods = lineMoods
+        let lines = currentTrack.lyrics
+        guard moods.count == lines.count, let index = lines.firstIndex(where: { abs($0.startTime - start) < 0.001 }) else { return nil }
+        return moods[index]
+    }
+
+    /// The feeling of the line being sung (or of the next one coming, between lines).
+    var currentMood: LineMood {
+        let moods = lineMoods
+        let lines = currentTrack.lyrics
+        guard !moods.isEmpty, moods.count == lines.count else { return .neutral }
+        let index = lines.lastIndex(where: { $0.startTime <= lyricPosition }) ?? 0
+        return moods[index]
     }
 
     var typeface: LyricTypeface { LyricTypeface(rawValue: lyricTypeface) ?? .rounded }
@@ -145,11 +280,16 @@ final class AppState: ObservableObject {
 
     /// Seconds added to the playback position when looking up lyrics. Positive = lyrics appear earlier.
     var lyricOffset: Double { offsets[currentTrack.id] ?? 0 }
-    /// A small lead, because a word that lights up late feels laggier than one that lights up slightly early.
-    @Published var lyricLead: Double = UserDefaults.standard.object(forKey: "nocta.lyricLead") as? Double ?? 0.2 {
-        didSet { UserDefaults.standard.set(lyricLead, forKey: "nocta.lyricLead") }
+    /// Your own correction for every song: positive shows words earlier, negative later.
+    @Published var lyricTiming: Double = UserDefaults.standard.object(forKey: "nocta.lyricTiming") as? Double ?? 0 {
+        didSet { UserDefaults.standard.set(lyricTiming, forKey: "nocta.lyricTiming") }
     }
-    var lyricPosition: TimeInterval { playbackPosition + lyricOffset + lyricLead }
+    /// The delay of the current speakers or headphones, measured every couple of seconds.
+    @Published private(set) var outputLatency: Double = 0
+    /// Real word times only need to cover the screen's own delay; estimated ones get a little more.
+    var hasExactTiming: Bool { currentTrack.lyrics.contains { $0.exact == true } }
+    var lyricShift: Double { lyricOffset + lyricTiming + (hasExactTiming ? 0.03 : 0.08) }
+    var lyricPosition: TimeInterval { playbackPosition + lyricShift - outputLatency }
 
     var statusMessage: String? {
         switch lyricsStatus {
@@ -172,7 +312,8 @@ final class AppState: ObservableObject {
     }
 
     var currentLine: LyricLine? {
-        currentTrack.lyrics.last(where: { $0.startTime <= lyricPosition })
+        // A line comes up a moment before its first word, so that word is already on screen when it is sung.
+        currentTrack.lyrics.last(where: { $0.startTime <= lyricPosition + 0.12 })
     }
 
     var currentWordIndex: Int {
@@ -197,6 +338,7 @@ final class AppState: ObservableObject {
     }
 
     init() {
+        beat.shift = beamShift
         playbackTask = nil
         startLiveSync()
     }
@@ -222,12 +364,22 @@ final class AppState: ObservableObject {
                 let now = Date()
                 let elapsed = now.timeIntervalSince(last)
                 last = now
+                self.lastTick = now
                 if tick % 10 == 0 { Task { await self.syncLive() } }   // never stall the clock while osascript runs
                 if self.isLive && self.isPlaying {
                     self.playbackPosition = min(self.currentTrack.duration, self.playbackPosition + elapsed)
                 }
+                if tick % 40 == 0 {
+                    Task {
+                        let delay = await Task.detached { OutputLatency.current() }.value
+                        if abs(delay - self.outputLatency) > 0.004 { self.outputLatency = delay }
+                        self.beat.latency = self.outputLatency
+                    }
+                }
+                self.refreshBeat(wall: now.timeIntervalSinceReferenceDate)
+                self.announceProgress()
                 tick += 1
-                try? await Task.sleep(for: .milliseconds(50))
+                try? await Task.sleep(nanoseconds: 50_000_000)
             }
         }
     }
@@ -242,7 +394,6 @@ final class AppState: ObservableObject {
     private func syncLive() async {
         syncGeneration += 1
         let generation = syncGeneration
-        let sentAt = Date()
         let live = await player.snapshot()
         guard generation == syncGeneration else { return }   // a newer sync superseded this one
         let key = live.map { "\($0.playback.title)|\($0.playback.artist)" } ?? ""
@@ -268,11 +419,11 @@ final class AppState: ObservableObject {
         liveApp = live.app
         let info = live.playback
         if Date() >= holdPlayStateUntil { isPlaying = info.isPlaying }
-        // The player reported its position about halfway through the round trip; correct for that, then ease toward it
-        // instead of jumping, so the lyrics don't stutter on every poll.
-        let measured = info.position + (info.isPlaying ? Date().timeIntervalSince(sentAt) / 2 : 0)
+        // `playbackPosition` is the position at the last clock tick, so bring the player's reading to that same moment,
+        // then ease toward it instead of jumping, so the lyrics don't stutter on every poll.
+        let measured = info.position + (info.isPlaying ? lastTick.timeIntervalSince(info.readAt) : 0)
         let drift = measured - playbackPosition
-        if !info.isPlaying || key != liveKey || abs(drift) > 0.35 { playbackPosition = measured } else { playbackPosition += drift * 0.3 }
+        if !info.isPlaying || key != liveKey || abs(drift) > 0.2 { playbackPosition = max(0, measured) } else { playbackPosition += drift * 0.5 }
 
         if key != liveKey {
             liveKey = key
@@ -292,7 +443,7 @@ final class AppState: ObservableObject {
             }
             if info.isSpeech {
                 lyricsStatus = .speech
-            } else if let cached = LyricsCache.load(title: info.title, artist: info.artist), !cached.isEmpty {
+            } else if let cached = LyricsCache.load(title: info.title, artist: info.artist, duration: duration), !cached.isEmpty {
                 setLive(key: key, info: info, duration: duration, lyrics: cached)
                 lyricsStatus = .found
             } else {
@@ -314,7 +465,7 @@ final class AppState: ObservableObject {
             var lines = await client.fetch(title: info.title, artist: info.artist, album: info.album, duration: duration)
             if lines.isEmpty {
                 // One retry after a short pause, in case the network was briefly unavailable.
-                try? await Task.sleep(for: .seconds(4))
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
                 guard let self, self.liveKey == key else { return }
                 lines = await client.fetch(title: info.title, artist: info.artist, album: info.album, duration: duration)
             }
@@ -323,7 +474,7 @@ final class AppState: ObservableObject {
                 self.lyricsStatus = .notFound
                 return
             }
-            LyricsCache.save(lines, title: info.title, artist: info.artist)
+            LyricsCache.save(lines, title: info.title, artist: info.artist, duration: duration)
             self.setLive(key: key, info: info, duration: duration, lyrics: lines)
             self.lyricsStatus = .found
         }
@@ -342,7 +493,7 @@ final class AppState: ObservableObject {
         playbackTask?.cancel()
         playbackTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(50))
+                try? await Task.sleep(nanoseconds: 50_000_000)
                 guard let self, self.isPlaying else { break }
                 self.playbackPosition = min(self.currentTrack.duration, self.playbackPosition + 0.05)
                 if self.playbackPosition >= self.currentTrack.duration {
@@ -371,11 +522,12 @@ final class AppState: ObservableObject {
 
     func seek(to position: TimeInterval) {
         let target = min(currentTrack.duration, max(0, position))
+        objectWillChange.send()
         playbackPosition = target
         guard isLive else { return }
         seekTask?.cancel()
         seekTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(150))
+            try? await Task.sleep(nanoseconds: 150_000_000)
             guard !Task.isCancelled else { return }
             self?.sendLive(.seek(target))
         }

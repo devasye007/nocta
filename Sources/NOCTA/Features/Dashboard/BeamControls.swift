@@ -19,9 +19,30 @@ struct BeamControls: View {
             row("Intensity", $appState.beamIntensity, 0...1)
             row("Width", $appState.beamWidth, 1...14)
             row("Glow", $appState.beamGlow, 0...40)
-            Toggle("Pulse with the lyrics", isOn: $appState.beamPulse).toggleStyle(.switch)
+            Toggle("Pulse with the beat", isOn: $appState.beamPulse).toggleStyle(.switch)
+            if appState.beamPulse { beatSync }
         }
         .font(.system(size: 13))
+    }
+
+    private var beatSummary: String {
+        _ = appState.beatRevision
+        let engine = appState.beat
+        guard engine.hasGrid else { return "No tempo found in the lyrics, so the light follows the words. Tap along to set it." }
+        return "\(Int(engine.bpm.rounded())) BPM, " + (engine.tapped ? "set by you" : "found from the lyrics")
+    }
+
+    @ViewBuilder
+    private var beatSync: some View {
+        Text(beatSummary).font(.system(size: 11)).foregroundStyle(.secondary)
+        HStack {
+            Button("Tap to the beat") { appState.tapBeat() }.buttonStyle(.bordered)
+            if appState.beat.tapped { Button("Reset") { appState.resetBeat() }.buttonStyle(.bordered) }
+        }
+        Text("Tap four times or more along with the music.").font(.system(size: 11)).foregroundStyle(.secondary)
+        row("Timing", $appState.beamShift, -0.3...0.3)
+        Text(appState.beamShift >= 0 ? "Light \(String(format: "%.2f", appState.beamShift)) s early" : "Light \(String(format: "%.2f", -appState.beamShift)) s late")
+            .font(.system(size: 11)).foregroundStyle(.secondary)
     }
 
     private func row(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {

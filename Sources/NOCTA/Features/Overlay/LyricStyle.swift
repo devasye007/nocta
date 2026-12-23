@@ -34,6 +34,7 @@ enum LyricStyle: String, CaseIterable, Identifiable {
     case nativeNotifications = "Native Design Notifications"
     case nativeWidgets = "Native Design Widgets"
     case toon = "Cartoon"
+    case feeling = "Feeling"
 
     var id: String { rawValue }
 
@@ -41,7 +42,7 @@ enum LyricStyle: String, CaseIterable, Identifiable {
         switch self {
         case .codestyle, .codestyleVisual, .branches: "Motion scenes"
         case .native, .nativeMoney, .nativeMap, .nativeNotifications, .nativeWidgets: "Native Design"
-        case .toon: "NOCTA originals"
+        case .toon, .feeling: "NOCTA originals"
         default: "Kinetic type"
         }
     }
@@ -51,7 +52,7 @@ enum LyricStyle: String, CaseIterable, Identifiable {
     /// Styles that draw a whole line (or thread of lines) rather than styling single words.
     var isLineLevel: Bool {
         switch self {
-        case .branches, .native, .nativeMoney, .nativeMap, .nativeNotifications, .nativeWidgets: true
+        case .branches, .native, .nativeMoney, .nativeMap, .nativeNotifications, .nativeWidgets, .feeling: true
         default: false
         }
     }
@@ -77,6 +78,7 @@ enum LyricStyle: String, CaseIterable, Identifiable {
         case .nativeNotifications: "Lines arrive as lock-screen notifications"
         case .nativeWidgets: "Lines land on home-screen widgets, with a keyword icon and a progress ring"
         case .toon: "Chunky cartoon letters that squash and bounce, with tiny animated drawings for what is sung"
+        case .feeling: "Every line is filmed: its own shot, camera and movement, chosen from what it means"
         }
     }
 
@@ -101,6 +103,7 @@ enum LyricStyle: String, CaseIterable, Identifiable {
         case .nativeNotifications: "bell.badge.fill"
         case .nativeWidgets: "square.grid.2x2.fill"
         case .toon: "theatermasks.fill"
+        case .feeling: "heart.text.square.fill"
         }
     }
 

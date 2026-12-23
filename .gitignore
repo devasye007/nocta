@@ -8,3 +8,5 @@ xcuserdata/
 .build/
 .swiftpm/
 .DS_Store
+dist/
+build.log

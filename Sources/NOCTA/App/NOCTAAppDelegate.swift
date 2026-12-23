@@ -3,6 +3,7 @@ import AppKit
 /// The Dock icon shows only while a NOCTA window is open; otherwise NOCTA lives in the menu bar.
 final class NOCTAAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppShell.shared.start()
         let center = NotificationCenter.default
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -13,6 +14,11 @@ final class NOCTAAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { AppShell.shared.openMainWindow() }
+        return true
+    }
 
     private func updatePolicy() {
         let hasWindow = NSApp.windows.contains { window in

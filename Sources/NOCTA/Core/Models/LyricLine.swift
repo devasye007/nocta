@@ -12,6 +12,8 @@ struct LyricLine: Identifiable, Equatable, Codable {
     let startTime: TimeInterval
     let endTime: TimeInterval
     let words: [LyricWord]
+    /// True when the word times are real ones rather than estimates.
+    var exact: Bool? = nil
 
     var text: String { words.map(\.text).joined(separator: " ") }
 }

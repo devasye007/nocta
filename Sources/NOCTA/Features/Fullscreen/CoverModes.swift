@@ -6,24 +6,81 @@ enum CoverMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// The cover as a small grid of colours, plus the one before it while they change over. A plain value, so the covers can be drawn
+/// on a background thread and never hold up the lyrics.
+struct CoverGrid: Sendable {
+    var pixels: [UInt8] = []
+    var previous: [UInt8] = []
+    var morphStart: Date?
+
+    private static func ss(_ x: Double) -> Double {
+        let c = min(1, max(0, x))
+        return c * c * (3 - 2 * c)
+    }
+
+    /// The colour of one cell. For a few seconds after a song change it is still turning from the old cover into the new one,
+    /// sweeping left to right with a little randomness, and `activity` says how mid-change that cell is (0 to 1 and back).
+    func cell(_ c: Int, _ r: Int, at date: Date) -> (red: Double, green: Double, blue: Double, activity: Double)? {
+        let cols = CoverLoader.cols, rows = CoverLoader.rows
+        let i = (r * cols + c) * 4
+        guard pixels.count == cols * rows * 4 else { return nil }
+        var red = Double(pixels[i]) / 255, green = Double(pixels[i + 1]) / 255, blue = Double(pixels[i + 2]) / 255
+        var activity = 0.0
+        if let start = morphStart, previous.count == pixels.count {
+            let e = date.timeIntervalSince(start)
+            if e < 3.4 {
+                let delay = Double(c) / Double(cols) * 0.9 + CoverLoader.hash(i) * 0.5
+                let local = Self.ss((e - delay) / 1.1)
+                let oldR = Double(previous[i]) / 255, oldG = Double(previous[i + 1]) / 255, oldB = Double(previous[i + 2]) / 255
+                red = oldR + (red - oldR) * local
+                green = oldG + (green - oldG) * local
+                blue = oldB + (blue - oldB) * local
+                activity = sin(local * .pi)
+            }
+        }
+        return (red, green, blue, activity)
+    }
+}
+
 /// Loads the cover once and samples it into a small grid of colours for the Microdots and Codestyle looks.
 @MainActor
 final class CoverLoader: ObservableObject {
-    static let cols = 96
-    static let rows = 54
+    nonisolated static let cols = 96
+    nonisolated static let rows = 54
     @Published private(set) var image: NSImage?
-    @Published private(set) var pixels: [UInt8] = []
+    /// A tiny copy of the cover. Stretched over the screen it looks blurred, without the cost of blurring every frame.
+    @Published private(set) var soft: NSImage?
+    @Published private(set) var grid = CoverGrid()
+
+    nonisolated static func hash(_ i: Int) -> Double {
+        let x = sin(Double(i) * 12.9898) * 43758.5453
+        return x - floor(x)
+    }
+
     private var url: URL?
 
     func load(_ new: URL?) {
         guard new != url else { return }
         url = new
-        guard let new else { image = nil; pixels = []; return }
+        guard let new else { image = nil; soft = nil; grid = CoverGrid(); return }
         Task {
             guard let (data, _) = try? await URLSession.shared.data(from: new), let loaded = NSImage(data: data), self.url == new else { return }
             self.image = loaded
-            if let cg = loaded.cgImage(forProposedRect: nil, context: nil, hints: nil) { self.pixels = Self.sample(cg) }
+            if let cg = loaded.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                let before = self.grid.pixels
+                self.grid = CoverGrid(pixels: Self.sample(cg), previous: before, morphStart: before.isEmpty ? nil : Date())
+                self.soft = Self.shrink(cg)
+            }
         }
+    }
+
+    private static func shrink(_ cg: CGImage) -> NSImage? {
+        let side = 28
+        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+        return context.makeImage().map { NSImage(cgImage: $0, size: NSSize(width: side, height: side)) }
     }
 
     private static func sample(_ cg: CGImage) -> [UInt8] {
@@ -46,7 +103,7 @@ final class CoverLoader: ObservableObject {
 struct MotionArtwork: View {
     @ObservedObject var cover: CoverLoader
     let track: DemoTrack
-    let pulse: Double
+    let beat: BeatEngine?
 
     private var colors: [Color] {
         let list = track.artworkColors.map { Color(hex: $0) }
@@ -57,6 +114,7 @@ struct MotionArtwork: View {
         GeometryReader { geo in
             TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
                 let t = timeline.date.timeIntervalSinceReferenceDate
+                let pulse = beat?.pulse(atWall: t) ?? 0
                 let w = geo.size.width, h = geo.size.height
                 ZStack {
                     if let image = cover.image {
@@ -64,9 +122,9 @@ struct MotionArtwork: View {
                             .scaleEffect(1.16 + 0.04 * sin(t * 0.13) + 0.012 * pulse)
                             .offset(x: 36 * sin(t * 0.11), y: 24 * cos(t * 0.09))
                             .rotationEffect(.degrees(1.1 * sin(t * 0.07)))
-                        Image(nsImage: image).resizable().scaledToFill().frame(width: w, height: h)
+                        Image(nsImage: cover.soft ?? image).resizable().interpolation(.high).scaledToFill().frame(width: w, height: h)
                             .scaleEffect(1.4).offset(x: -52 * sin(t * 0.08), y: 34 * sin(t * 0.12))
-                            .blur(radius: 30).opacity(0.45).blendMode(.screen)
+                            .opacity(0.45).blendMode(.screen)
                     } else {
                         ZStack {
                             colors[0].opacity(0.5)
@@ -84,30 +142,30 @@ struct MotionArtwork: View {
     }
 }
 
-/// The cover turned into a field of tiny coloured dots that swell with the music.
+/// The cover turned into a field of tiny coloured dots that swell with the music, and scatter and re-form into the next cover.
 struct CoverDotsView: View {
     @ObservedObject var cover: CoverLoader
-    let pulse: Double
+    let beat: BeatEngine?
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
-            Canvas { context, size in
+            let grid = cover.grid
+            let pulse = beat?.pulse(atWall: timeline.date.timeIntervalSinceReferenceDate) ?? 0
+            Canvas(rendersAsynchronously: true) { context, size in
                 let cols = CoverLoader.cols, rows = CoverLoader.rows
-                let px = cover.pixels
-                guard px.count == cols * rows * 4 else { return }
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 let cw = Double(size.width) / Double(cols), ch = Double(size.height) / Double(rows)
                 for r in 0..<rows {
                     for c in 0..<cols {
-                        let i = (r * cols + c) * 4
-                        let red = Double(px[i]) / 255, green = Double(px[i + 1]) / 255, blue = Double(px[i + 2]) / 255
-                        let lum = 0.299 * red + 0.587 * green + 0.114 * blue
+                        guard let cell = grid.cell(c, r, at: timeline.date) else { return }
+                        let lum = 0.299 * cell.red + 0.587 * cell.green + 0.114 * cell.blue
                         let wobble = sin(t * 1.4 + Double(c) * 0.35 + Double(r) * 0.27)
-                        let radius = min(cw, ch) * 0.52 * (0.22 + 0.78 * lum) * (1 + 0.16 * wobble + 0.4 * pulse)
-                        let x = (Double(c) + 0.5) * cw + wobble * cw * 0.12
-                        let y = (Double(r) + 0.5) * ch + wobble * ch * 0.1
+                        let radius = min(cw, ch) * 0.52 * (0.22 + 0.78 * lum) * (1 + 0.16 * wobble + 0.4 * pulse + 0.7 * cell.activity)
+                        let scatter = cell.activity * cw * 1.4
+                        let x = (Double(c) + 0.5) * cw + wobble * cw * 0.12 + sin(t * 7 + Double(r * 31 + c)) * scatter
+                        let y = (Double(r) + 0.5) * ch + wobble * ch * 0.1 + cos(t * 6 + Double(c * 17 + r)) * scatter
                         context.fill(Path(ellipseIn: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)),
-                                     with: .color(Color(red: red, green: green, blue: blue)))
+                                     with: .color(Color(red: cell.red, green: cell.green, blue: cell.blue)))
                     }
                 }
             }
@@ -115,19 +173,19 @@ struct CoverDotsView: View {
     }
 }
 
-/// The cover written out in monospaced characters, in the cover's own colours.
+/// The cover written out in monospaced characters in its own colours; on a song change the code churns and turns into the next cover.
 struct CoverCodeView: View {
     @ObservedObject var cover: CoverLoader
-    let pulse: Double
+    let beat: BeatEngine?
     private let ramp: [String] = [".", ":", "=", "+", "*", "#", "%", "@"]
-    private let code: [String] = ["{", "}", "<", "/>", ";", "01", "()", "=>"]
+    private let code: [String] = ["{", "}", "<", "/>", ";", "01", "()", "=>", "[]", "&&", "!=", "$"]
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 12.0)) { timeline in
-            Canvas { context, size in
+        TimelineView(.animation(minimumInterval: 1.0 / 14.0)) { timeline in
+            let grid = cover.grid
+            let pulse = beat?.pulse(atWall: timeline.date.timeIntervalSinceReferenceDate) ?? 0
+            Canvas(rendersAsynchronously: true) { context, size in
                 let cols = CoverLoader.cols, rows = CoverLoader.rows
-                let px = cover.pixels
-                guard px.count == cols * rows * 4 else { return }
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 let cw = Double(size.width) / Double(cols), ch = Double(size.height) / Double(rows)
                 let fontSize = ch * 0.95
@@ -137,18 +195,22 @@ struct CoverCodeView: View {
                 }
                 for r in 0..<rows {
                     for c in 0..<cols {
-                        let i = (r * cols + c) * 4
-                        let red = Double(px[i]) / 255, green = Double(px[i + 1]) / 255, blue = Double(px[i + 2]) / 255
-                        let lum = 0.299 * red + 0.587 * green + 0.114 * blue
-                        guard lum > 0.08 else { continue }
-                        let noise = sin(Double(r * 131 + c * 17) * 12.9898) * 43758.5453
-                        let hash = noise - floor(noise)
-                        let flicker = Int(t * 2 + hash * 8) % 6 == 0
+                        guard let cell = grid.cell(c, r, at: timeline.date) else { return }
+                        let lum = 0.299 * cell.red + 0.587 * cell.green + 0.114 * cell.blue
+                        guard lum > 0.08 || cell.activity > 0.05 else { continue }
+                        let h = CoverLoader.hash(r * 131 + c * 17)
                         let symbol: String
-                        if flicker && hash > 0.5 { symbol = code[Int(hash * 100) % code.count] }
-                        else { symbol = ramp[min(ramp.count - 1, Int(lum * Double(ramp.count)))] }
+                        if cell.activity > 0.05 {
+                            symbol = (ramp + code)[Int(h * 100 + t * 22) % (ramp.count + code.count)]
+                        } else if Int(t * 2 + h * 8) % 6 == 0 && h > 0.5 {
+                            symbol = code[Int(h * 100) % code.count]
+                        } else {
+                            symbol = ramp[min(ramp.count - 1, Int(lum * Double(ramp.count)))]
+                        }
                         guard var glyph = glyphs[symbol] else { continue }
-                        glyph.shading = .color(Color(red: red, green: green, blue: blue).opacity(min(1, 0.55 + 0.45 * lum + 0.3 * pulse)))
+                        let glow = 0.4 * cell.activity
+                        glyph.shading = .color(Color(red: min(1, cell.red + glow), green: min(1, cell.green + glow), blue: min(1, cell.blue + glow))
+                            .opacity(min(1, 0.55 + 0.45 * lum + 0.3 * pulse + 0.3 * cell.activity)))
                         context.draw(glyph, at: CGPoint(x: (Double(c) + 0.5) * cw, y: (Double(r) + 0.5) * ch), anchor: .center)
                     }
                 }
@@ -157,20 +219,20 @@ struct CoverCodeView: View {
     }
 }
 
-
 /// The cover under huge, slowly sliding headlines of the song title.
 struct CoverHeadlinerView: View {
     @ObservedObject var cover: CoverLoader
     let track: DemoTrack
-    let pulse: Double
+    let beat: BeatEngine?
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                MotionArtwork(cover: cover, track: track, pulse: pulse)
+                MotionArtwork(cover: cover, track: track, beat: beat)
                 Color.black.opacity(0.35)
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
                     let t = timeline.date.timeIntervalSinceReferenceDate
+                    let pulse = beat?.pulse(atWall: t) ?? 0
                     let rows = 5
                     let rowHeight = geo.size.height / Double(rows)
                     let size = rowHeight * 0.92
@@ -202,49 +264,41 @@ struct CoverHeadlinerView: View {
     }
 }
 
-/// The cover cut into patchwork tiles, each held in place with dashed stitching.
+/// The cover embroidered in cross-stitch: thousands of tiny thread crosses, each about the size of a letter.
 struct CoverStitchView: View {
     @ObservedObject var cover: CoverLoader
     let track: DemoTrack
-    let pulse: Double
+    let beat: BeatEngine?
 
     var body: some View {
-        GeometryReader { geo in
-            let cols = 6, rows = 4
-            let tw = geo.size.width / Double(cols), th = geo.size.height / Double(rows)
-            TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { timeline in
-                let t = timeline.date.timeIntervalSinceReferenceDate
-                ZStack {
-                    Color.black
-                    ForEach(0..<(cols * rows), id: \.self) { i in
-                        let c = i % cols, r = i / cols
-                        let phase = t * 0.5 + Double(i) * 0.7
-                        tile(c: c, r: r, size: geo.size, tw: tw, th: th, phase: phase, i: i)
-                            .position(x: (Double(c) + 0.5) * tw, y: (Double(r) + 0.5) * th)
+        ZStack {
+            Color(red: 0.08, green: 0.075, blue: 0.07)
+            TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { timeline in
+                let grid = cover.grid
+                let pulse = beat?.pulse(atWall: timeline.date.timeIntervalSinceReferenceDate) ?? 0
+                Canvas(rendersAsynchronously: true) { context, size in
+                    let cols = CoverLoader.cols, rows = CoverLoader.rows
+                    let cw = Double(size.width) / Double(cols), ch = Double(size.height) / Double(rows)
+                    let inset = 0.2
+                    let thread = min(cw, ch) * 0.25
+                    for r in 0..<rows {
+                        for c in 0..<cols {
+                            guard let cell = grid.cell(c, r, at: timeline.date) else { return }
+                            let h = CoverLoader.hash(r * 97 + c * 13)
+                            let shade = 0.88 + 0.2 * h + 0.25 * cell.activity + 0.1 * pulse
+                            let x0 = Double(c) * cw, y0 = Double(r) * ch
+                            let lift = cell.activity * ch * 0.35 * (h - 0.5)
+                            var cross = Path()
+                            cross.move(to: CGPoint(x: x0 + cw * inset, y: y0 + ch * inset + lift))
+                            cross.addLine(to: CGPoint(x: x0 + cw * (1 - inset), y: y0 + ch * (1 - inset) + lift))
+                            cross.move(to: CGPoint(x: x0 + cw * (1 - inset), y: y0 + ch * inset + lift))
+                            cross.addLine(to: CGPoint(x: x0 + cw * inset, y: y0 + ch * (1 - inset) + lift))
+                            context.stroke(cross, with: .color(Color(red: min(1, cell.red * shade), green: min(1, cell.green * shade), blue: min(1, cell.blue * shade))),
+                                           style: StrokeStyle(lineWidth: thread, lineCap: .round))
+                        }
                     }
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private func tile(c: Int, r: Int, size: CGSize, tw: Double, th: Double, phase: Double, i: Int) -> some View {
-        let lift = 1 + 0.025 * sin(phase) + (i % 2 == 0 ? 0.03 * pulse : 0)
-        ZStack {
-            if let image = cover.image {
-                Image(nsImage: image).resizable().scaledToFill().frame(width: size.width, height: size.height)
-                    .offset(x: size.width / 2 - (Double(c) + 0.5) * tw, y: size.height / 2 - (Double(r) + 0.5) * th)
-                    .scaleEffect(1.0 + 0.03 * sin(phase * 0.7))
-            } else {
-                Color(white: 0.15 + 0.05 * Double(i % 3))
-            }
-        }
-        .frame(width: tw - 8, height: th - 8)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).inset(by: 6)
-            .stroke(Color.white.opacity(0.6), style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])))
-        .shadow(color: .black.opacity(0.5), radius: 5, y: 2)
-        .scaleEffect(lift)
-        .rotationEffect(.degrees(0.8 * sin(phase * 0.6)))
     }
 }

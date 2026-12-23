@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "NOCTA",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v12)],
     products: [.executable(name: "NOCTA", targets: ["NOCTA"])],
     targets: [
         .executableTarget(name: "NOCTA"),

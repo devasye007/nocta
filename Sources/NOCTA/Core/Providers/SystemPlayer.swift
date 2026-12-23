@@ -23,8 +23,11 @@ private enum ScriptRunner {
     private static let queue = DispatchQueue(label: "nocta.applescript", qos: .userInitiated)
     private static let box = ScriptBox()
 
-    static func run(_ source: String) async throws -> String {
-        let local: String? = await withCheckedContinuation { continuation in
+    static func run(_ source: String) async throws -> String { try await runTimed(source).text }
+
+    /// Also says when the script ran, so waiting in line doesn't count as playback time.
+    static func runTimed(_ source: String) async throws -> (text: String, at: Date) {
+        let local: (text: String, at: Date)? = await withCheckedContinuation { continuation in
             queue.async {
                 let script: NSAppleScript?
                 if let cached = box.scripts[source] { script = cached } else {
@@ -32,15 +35,20 @@ private enum ScriptRunner {
                     if let script { box.scripts[source] = script }
                 }
                 var error: NSDictionary?
+                let began = Date()
                 if let script, case let result = script.executeAndReturnError(&error), error == nil {
-                    continuation.resume(returning: (result.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+                    // The position is the first of about nine things the script asks for.
+                    let middle = began.addingTimeInterval(Date().timeIntervalSince(began) * 0.12)
+                    continuation.resume(returning: (text: (result.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines), at: middle))
                 } else {
                     continuation.resume(returning: nil)
                 }
             }
         }
         if let local { return local }
-        return try await runProcess(source)
+        let began = Date()
+        let text = try await runProcess(source)
+        return (text: text, at: began.addingTimeInterval(Date().timeIntervalSince(began) / 2))
     }
 
     private static func runProcess(_ source: String) async throws -> String {
@@ -78,10 +86,11 @@ struct SystemPlayer: MusicProvider {
         if application "\(app.rawValue)" is running then
             try
                 tell application "\(app.rawValue)"
+                    set ppos to player position
                     set pstate to player state as text
                     if pstate is "stopped" then return ""
                     set t to current track
-                    return (name of t) & "|~|" & (artist of t) & "|~|" & (album of t) & "|~|" & (round ((player position) * 1000)) & "|~|" & \(duration) & "|~|" & pstate & "|~|" & \(url) & "|~|" & \(art)
+                    return (name of t) & "|~|" & (artist of t) & "|~|" & (album of t) & "|~|" & (round (ppos * 1000)) & "|~|" & \(duration) & "|~|" & pstate & "|~|" & \(url) & "|~|" & \(art)
                 end tell
             on error
                 return ""
@@ -92,8 +101,8 @@ struct SystemPlayer: MusicProvider {
     }
 
     func currentPlayback() async throws -> PlaybackSnapshot? {
-        let output = try await ScriptRunner.run(readScript)
-        let parts = output.components(separatedBy: "|~|")
+        let output = try await ScriptRunner.runTimed(readScript)
+        let parts = output.text.components(separatedBy: "|~|")
         guard parts.count == 8,
               let positionMs = Double(parts[3]),
               let durationMs = Double(parts[4]) else { return nil }
@@ -105,7 +114,8 @@ struct SystemPlayer: MusicProvider {
             position: positionMs / 1000,
             duration: durationMs / 1000,
             isPlaying: parts[5] == "playing",
-            isSpeech: parts[6].hasPrefix("spotify:ad") || parts[6].hasPrefix("spotify:episode")
+            isSpeech: parts[6].hasPrefix("spotify:ad") || parts[6].hasPrefix("spotify:episode"),
+            readAt: output.at
         )
     }
 

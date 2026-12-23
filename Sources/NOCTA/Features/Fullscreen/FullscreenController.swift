@@ -31,6 +31,7 @@ final class FullscreenController: ObservableObject {
     private weak var appState: AppState?
     private var window: FullscreenWindow?
     private var keyMonitor: Any?
+    private var mouseMonitor: Any?
 
     init(appState: AppState) { self.appState = appState }
 
@@ -44,6 +45,7 @@ final class FullscreenController: ObservableObject {
         window.isOpaque = true
         window.backgroundColor = .black
         window.hasShadow = false
+        window.acceptsMouseMovedEvents = true
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.fullScreenAuxiliary]
         // Hide the menu bar and Dock while this app is in front; other apps can still come on top of the window.
@@ -64,20 +66,24 @@ final class FullscreenController: ObservableObject {
             guard let self, self.window != nil, let appState else { return event }
             switch event.keyCode {
             case 53:
-                MainActor.assumeIsolated { self.hide() }
+                Task { @MainActor in self.hide() }
                 return nil
             case 49:
-                MainActor.assumeIsolated { appState.togglePlayback() }
+                Task { @MainActor in appState.togglePlayback() }
                 return nil
             case 123, 124:
                 let delta = event.keyCode == 124 ? 5.0 : -5.0
-                MainActor.assumeIsolated {
+                Task { @MainActor in
                     appState.seek(to: min(max(0, appState.playbackPosition + delta), appState.currentTrack.duration))
                 }
                 return nil
             default:
                 return event
             }
+        }
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown]) { event in
+            NotificationCenter.default.post(name: .noctaMouseMoved, object: nil)
+            return event
         }
         NSApp.activate(ignoringOtherApps: true)
         self.window = window
@@ -87,6 +93,8 @@ final class FullscreenController: ObservableObject {
     func hide() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
         NSApp.presentationOptions = []
         window?.orderOut(nil)
         window = nil

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum NativeKind { case messages, money, map, notifications, widgets }
@@ -116,6 +117,19 @@ struct NativeThreadView: View {
     let fontSize: CGFloat
     let accent: Color
     let title: String
+    var artworkURL: URL? = nil
+    var performance: LinePerformance? = nil
+
+    /// The line being sung with its words acting, or the plain text for other lines (and when the feeling switch is off).
+    @ViewBuilder
+    private func acted<Plain: View>(_ i: Int, size: CGFloat, weight: NSFont.Weight, maxWidth: CGFloat, waiting: Double, suffix: String? = nil,
+                       @ViewBuilder plain: () -> Plain) -> some View {
+        if i == index, let performance {
+            ActingText(words: lines[i].words, performance: performance, size: size, weight: weight, maxWidth: maxWidth, waiting: waiting, suffix: suffix)
+        } else {
+            plain()
+        }
+    }
 
     private var index: Int { lines.lastIndex(where: { $0.startTime <= position }) ?? 0 }
     private var visible: [Int] {
@@ -193,6 +207,15 @@ struct NativeThreadView: View {
                 .fill(LinearGradient(colors: [Color(white: 0.62), Color(white: 0.36)], startPoint: .top, endPoint: .bottom))
                 .frame(width: m * 2.2, height: m * 2.2)
                 .overlay(Text(String(title.prefix(1)).uppercased()).font(.system(size: m * 1.1, weight: .semibold)).foregroundStyle(Color.white))
+                .overlay {
+                    // The contact photo is the album cover; the letter shows until it loads (or when there is no cover).
+                    if let artworkURL {
+                        AsyncImage(url: artworkURL) { phase in
+                            if let image = phase.image { image.resizable().scaledToFill() } else { Color.clear }
+                        }
+                        .clipShape(Circle())
+                    }
+                }
             HStack(spacing: 2) {
                 Text(title).font(.system(size: m * 0.62)).lineLimit(1)
                 Image(systemName: "chevron.right").font(.system(size: m * 0.45, weight: .bold))
@@ -207,7 +230,7 @@ struct NativeThreadView: View {
         return VStack(alignment: sent ? .trailing : .leading, spacing: m * 0.2) {
             if live, let place = LyricPictures.place(in: line.text) { MapCard(place: place, t: m) }
             if live, let sticker = LyricPictures.sticker(in: line.text) { StickerCard(emoji: sticker, t: m) }
-            bubble(line, sent: sent, live: live)
+            bubble(line, at: i, sent: sent, live: live)
             if sent && (live || i == index - 1) {
                 Text(live ? "Delivered" : "Read").font(.system(size: m * 0.55, weight: .medium)).foregroundStyle(Color.white.opacity(0.4)).padding(.trailing, m * 0.4)
             }
@@ -217,7 +240,7 @@ struct NativeThreadView: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
-    private func bubble(_ line: LyricLine, sent: Bool, live: Bool) -> some View {
+    private func bubble(_ line: LyricLine, at i: Int, sent: Bool, live: Bool) -> some View {
         var text = Text("")
         for word in line.words {
             let on = !live || position >= word.startTime
@@ -225,10 +248,12 @@ struct NativeThreadView: View {
         }
         let emoji = LyricPictures.emoji(in: line.text)
         if live, let emoji { text = text + Text(emoji) }
-        return text
-            .font(.system(size: m, weight: .regular))
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
+        return acted(i, size: m, weight: .regular, maxWidth: fontSize * 7.6, waiting: 0, suffix: emoji) {
+            text
+                .font(.system(size: m, weight: .regular))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
             .padding(.horizontal, m * 0.75).padding(.vertical, m * 0.45)
             .background(BubbleShape(sent: sent).fill(sent ? blue : received))
             .overlay(alignment: sent ? .topLeading : .topTrailing) {
@@ -287,7 +312,9 @@ struct NativeThreadView: View {
                 HStack(spacing: t * 0.6) {
                     Image(systemName: "dollarsign.circle.fill").font(.system(size: t * 1.6)).foregroundStyle(Color(red: 0.3, green: 0.85, blue: 0.45))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(line.text).font(.system(size: t, weight: .semibold)).lineLimit(1).foregroundStyle(Color.white)
+                        acted(i, size: t, weight: .semibold, maxWidth: fontSize * 10.2, waiting: 0.5) {
+                            Text(line.text).font(.system(size: t, weight: .semibold)).lineLimit(1).foregroundStyle(Color.white)
+                        }
                         Text("Paid  $\(amount(line))").font(.system(size: t * 0.75)).foregroundStyle(Color(red: 0.3, green: 0.85, blue: 0.45))
                     }
                     Spacer(minLength: 0)
@@ -315,7 +342,9 @@ struct NativeThreadView: View {
                             Spacer()
                             Text(order == 0 ? "now" : "\(order)m ago").font(.system(size: t * 0.65)).foregroundStyle(Color.white.opacity(0.5))
                         }
-                        Text(lines[i].text).font(.system(size: t * 0.9)).lineLimit(2).foregroundStyle(Color.white.opacity(0.9))
+                        acted(i, size: t * 0.9, weight: .regular, maxWidth: fontSize * 10.2, waiting: 0.5) {
+                            Text(lines[i].text).font(.system(size: t * 0.9)).lineLimit(2).foregroundStyle(Color.white.opacity(0.9))
+                        }
                     }
                 }
                 .padding(t * 0.7)
@@ -377,7 +406,9 @@ struct NativeThreadView: View {
                     Text(title).font(.system(size: t * 0.7, weight: .semibold)).foregroundStyle(Color.white.opacity(0.6)).lineLimit(1)
                     Spacer()
                 }
-                revealed(lines[index]).font(.system(size: t * 1.15, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                acted(index, size: t * 1.15, weight: .semibold, maxWidth: unit * 2 + gap - t * 1.9, waiting: 0.28) {
+                    revealed(lines[index]).font(.system(size: t * 1.15, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(t * 0.9)
             .frame(width: unit * 2 + gap, alignment: .leading)
@@ -392,6 +423,7 @@ struct NativeThreadView: View {
                 ZStack {
                     Circle().stroke(Color.white.opacity(0.12), lineWidth: t * 0.45)
                     Circle().trim(from: 0, to: lineProgress).stroke(accent, style: StrokeStyle(lineWidth: t * 0.45, lineCap: .round)).rotationEffect(.degrees(-90))
+                        .animation(.linear(duration: 0.25), value: lineProgress)
                     VStack(spacing: 0) {
                         Text("\(index + 1)").font(.system(size: t * 1.1, weight: .bold))
                         Text("of \(lines.count)").font(.system(size: t * 0.55)).foregroundStyle(Color.white.opacity(0.5))
@@ -409,7 +441,9 @@ struct NativeThreadView: View {
             MapBackdrop(seed: lines[index].text.count, pins: min(5, index + 1))
                 .frame(width: fontSize * 8, height: fontSize * 2.6)
                 .clipShape(RoundedRectangle(cornerRadius: t))
-            Text(lines[index].text).font(.system(size: t * 1.1, weight: .semibold)).foregroundStyle(Color.white).lineLimit(1)
+            acted(index, size: t * 1.1, weight: .semibold, maxWidth: fontSize * 11, waiting: 0.5) {
+                Text(lines[index].text).font(.system(size: t * 1.1, weight: .semibold)).foregroundStyle(Color.white).lineLimit(1)
+            }
         }
     }
 }

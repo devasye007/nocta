@@ -13,7 +13,7 @@ struct SettingsView: View {
             Section("General") {
                 Toggle("Launch at login (configuration placeholder)", isOn: $launchAtLogin)
                 Toggle("Reduce motion", isOn: $reduceMotion)
-                    .onChange(of: reduceMotion) { _, value in appState.animationEnabled = !value }
+                    .onValueChange(of: reduceMotion) { value in appState.animationEnabled = !value }
                 Toggle("Show track information in Minimal Mode", isOn: $appState.showTrackInfo)
             }
             Section("Lyrics") {
@@ -56,9 +56,9 @@ struct SettingsView: View {
                 }
             }
             Section("Integrations") {
-                LabeledContent("Apple Music", value: "Detected automatically")
-                LabeledContent("Spotify", value: "Detected automatically")
-                LabeledContent("Lyrics provider", value: "LRCLIB")
+                infoRow("Apple Music", "Detected automatically")
+                infoRow("Spotify", "Detected automatically")
+                infoRow("Lyrics provider", "LRCLIB")
                 Text("NOCTA follows whatever is playing in Spotify or Apple Music. With nothing playing, it uses its bundled demo library.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -77,10 +77,17 @@ struct SettingsView: View {
                 }
             }
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
+        .plainGroupedForm()
         .padding(20)
         .frame(maxWidth: 650, maxHeight: .infinity)
         .preferredColorScheme(.dark)
+    }
+
+    private func infoRow(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(value).foregroundStyle(.secondary)
+        }
     }
 }

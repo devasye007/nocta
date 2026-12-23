@@ -3,24 +3,43 @@ import SwiftUI
 
 private enum ControlPanel { case none, palette, beam, settings }
 
+/// Where the small cover beside the song name sits, so the background can fold into it.
+private struct ThumbFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
 struct FullscreenLyricsView: View {
     @EnvironmentObject private var appState: AppState
     let geometry: ScreenGeometry
     let onClose: () -> Void
     @State private var visuals = VisualsModel()
+    @State private var scenes = ScenePlanStore()
+    @ObservedObject private var sceneEngine = SceneEngine.shared
     @State private var controlsVisible = true
     @State private var hideTask: Task<Void, Never>?
     @State private var panel: ControlPanel = .none
     @StateObject private var cover = CoverLoader()
     @State private var changeStart: Date?
     @State private var oldCover: NSImage?
+    /// True when the background has been folded into the small cover, leaving the lyrics and edge light on black.
+    @State private var folded = false
+    @State private var stageMounted = true
+    @State private var thumbFrame: CGRect = .zero
 
     private var accent: Color { appState.accent }
     private var secondary: Color { appState.secondaryAccent }
     private var fontSize: CGFloat { appState.lyricFontSize * 2.2 }
     private var lineLevel: Bool { (LyricStyle(rawValue: appState.selectedStyle) ?? .kinetic).isLineLevel }
     private var mode: CoverMode { CoverMode(rawValue: appState.coverMode) ?? .original }
-    private var pulse: Double { appState.beamPulse ? appState.beatPulse : 0 }
+    /// The beat clock for the light and covers, or nil when pulsing is off.
+    private var beat: BeatEngine? { appState.beamPulse ? appState.beat : nil }
+    /// The feeling of the line being sung (neutral when mood visuals are off).
+    private var mood: LineMood { appState.moodVisuals ? appState.currentMood : .neutral }
+    private var moodColor: Color { mood.emotion.color }
 
     private var beamPrimary: Color { appState.beamUsesCover ? accent : Color(hex: appState.beamColorHex) }
     private var beamSecondary: Color { appState.beamUsesCover ? secondary : Color(hex: appState.beamColorHex).opacity(0.75) }
@@ -43,30 +62,21 @@ struct FullscreenLyricsView: View {
     var body: some View {
         ZStack {
             Color.black
-            backdrop
-            LinearGradient(colors: [Color.black.opacity(0.2 + 0.2 * appState.backdropDim), Color.black.opacity(0.1 + 0.25 * appState.backdropDim), Color.black.opacity(0.45 + 0.3 * appState.backdropDim)], startPoint: .top, endPoint: .bottom)
-            // A soft dark pool behind the words, so they stay readable over any cover.
-            RadialGradient(colors: [Color.black.opacity(0.75 * appState.backdropDim), .clear], center: .center, startRadius: 0, endRadius: geometry.size.width * 0.5)
-                .scaleEffect(x: 1, y: 0.55)
-            LyricVisualsView(model: visuals, targets: targets, accent: accent, secondary: secondary)
-                .opacity(mode == .scene ? 1 : 0.7)
+            if stageMounted { foldingStage }
             lyricsLayer
-            if let start = changeStart {
-                TrackTransitionView(start: start, old: oldCover, track: appState.currentTrack, accent: accent, secondary: secondary)
-                    .allowsHitTesting(false)
-            }
             EdgeBeamView(geometry: geometry, primary: beamPrimary, secondary: beamSecondary,
-                         intensity: appState.beamIntensity, width: appState.beamWidth, glow: appState.beamGlow, pulse: pulse,
-                         mode: BeamMode(rawValue: appState.beamMode) ?? .travel)
+                         intensity: appState.beamIntensity, width: appState.beamWidth, glow: appState.beamGlow,
+                         mode: BeamMode(rawValue: appState.beamMode) ?? .travel,
+                         beat: beat)
             chrome
         }
         .frame(width: geometry.size.width, height: geometry.size.height)
-        .onContinuousHover { phase in
-            if case .active = phase { revealControls() }
-        }
+        .coordinateSpace(name: "fullscreen")
+        .onPreferenceChange(ThumbFrameKey.self) { thumbFrame = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: .noctaMouseMoved)) { _ in revealControls() }
         .onAppear { cover.load(appState.currentTrack.artworkURL); revealControls() }
-        .onChange(of: appState.currentTrack.artworkURL) { _, url in cover.load(url) }
-        .onChange(of: appState.currentTrack.id) { _, _ in
+        .onValueChange(of: appState.currentTrack.artworkURL) { url in cover.load(url) }
+        .onValueChange(of: appState.currentTrack.id) { _ in
             oldCover = cover.image
             let mark = Date()
             changeStart = mark
@@ -79,28 +89,104 @@ struct FullscreenLyricsView: View {
         .preferredColorScheme(.dark)
     }
 
-    @ViewBuilder
-    private var backdrop: some View {
-        switch mode {
-        case .original:
-            MotionArtwork(cover: cover, track: appState.currentTrack, pulse: pulse)
-        case .microdots:
-            CoverDotsView(cover: cover, pulse: pulse)
-        case .codestyle:
-            CoverCodeView(cover: cover, pulse: pulse)
-        case .headliner:
-            CoverHeadlinerView(cover: cover, track: appState.currentTrack, pulse: pulse)
-        case .stitch:
-            CoverStitchView(cover: cover, track: appState.currentTrack, pulse: pulse)
-        case .scene:
-            ZStack {
-                RadialGradient(colors: [accent.opacity(0.24), .clear], center: UnitPoint(x: 0.5, y: 0.55), startRadius: 0, endRadius: geometry.size.width * 0.6)
-                RadialGradient(colors: [secondary.opacity(0.16), .clear], center: .bottomLeading, startRadius: 0, endRadius: geometry.size.width * 0.5)
+    /// Everything behind the lyrics.
+    private var stage: some View {
+        ZStack {
+            backdrop
+            LinearGradient(colors: [Color.black.opacity(0.2 + 0.2 * appState.backdropDim), Color.black.opacity(0.1 + 0.25 * appState.backdropDim), Color.black.opacity(0.45 + 0.3 * appState.backdropDim)], startPoint: .top, endPoint: .bottom)
+            // A soft dark pool behind the words, so they stay readable over any cover.
+            RadialGradient(colors: [Color.black.opacity(0.75 * appState.backdropDim), .clear], center: .center, startRadius: 0, endRadius: geometry.size.width * 0.5)
+                .scaleEffect(x: 1, y: 0.55)
+            if mode == .scene, sceneEngine.state == .failed {
+                LyricVisualsView(model: visuals, targets: targets, accent: accent, secondary: secondary)
+            }
+            // Covers that morph on their own (Codestyle, Microdots, Stitch) need no extra mixing.
+            if let start = changeStart, mode != .scene, mode != .codestyle, mode != .microdots, mode != .stitch {
+                TrackTransitionView(start: start, old: oldCover, accent: accent, secondary: secondary)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// The background, either filling the screen or shrunk onto the small cover beside the song name.
+    private var foldingStage: some View {
+        let full = geometry.size
+        let small = thumbFrame == .zero ? CGRect(x: full.width / 2 - 28, y: full.height - 300, width: 56, height: 56) : thumbFrame
+        let width = folded ? small.width : full.width
+        let height = folded ? small.height : full.height
+        let scale = max(width / full.width, height / full.height)
+        return stage
+            .frame(width: full.width, height: full.height)
+            .opacity(folded ? 0 : 1)
+            .animation(folded ? Animation.easeIn(duration: 0.15).delay(0.32) : Animation.easeOut(duration: 0.1), value: folded)
+            .scaleEffect(scale)
+            .frame(width: width, height: height)
+            .clipShape(RoundedRectangle(cornerRadius: folded ? 9 : 0, style: .continuous))
+            .position(x: folded ? small.midX : full.width / 2, y: folded ? small.midY : full.height / 2)
+    }
+
+    private func toggleFold() {
+        revealControls()
+        if folded {
+            stageMounted = true
+            // One frame at the small size first, so it grows out of the cover instead of just appearing.
+            DispatchQueue.main.async {
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) { folded = false }
+            }
+        } else {
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) { folded = true }
+            Task {
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                if folded { stageMounted = false }
             }
         }
     }
 
+    /// The place the current line is set in.
+    private var currentScene: Int {
+        let lines = appState.currentTrack.lyrics
+        let index = appState.currentLine.flatMap { line in lines.firstIndex { $0.startTime == line.startTime } } ?? 0
+        return scenes.scene(for: lines, moods: appState.lineMoods, revision: appState.moodRevision, at: index).shader
+    }
+
+    @ViewBuilder
+    private var backdrop: some View {
+        switch mode {
+        case .original:
+            MotionArtwork(cover: cover, track: appState.currentTrack, beat: beat)
+        case .microdots:
+            CoverDotsView(cover: cover, beat: beat)
+        case .codestyle:
+            CoverCodeView(cover: cover, beat: beat)
+        case .headliner:
+            CoverHeadlinerView(cover: cover, track: appState.currentTrack, beat: beat)
+        case .stitch:
+            CoverStitchView(cover: cover, track: appState.currentTrack, beat: beat)
+        case .scene:
+            ZStack {
+                Color.clear.onAppear { sceneEngine.start() }
+                RadialGradient(colors: [accent.opacity(0.24), .clear], center: UnitPoint(x: 0.5, y: 0.55), startRadius: 0, endRadius: geometry.size.width * 0.6)
+                RadialGradient(colors: [secondary.opacity(0.16), .clear], center: .bottomLeading, startRadius: 0, endRadius: geometry.size.width * 0.5)
+                if let pipeline = sceneEngine.pipeline, let queue = sceneEngine.queue {
+                    SceneBackdrop(scene: currentScene, beat: beat, pipeline: pipeline, queue: queue).transition(.opacity)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
     private var lyricsLayer: some View {
+        if appState.selectedStyle == LyricStyle.feeling.rawValue, let current = appState.currentLine {
+            // The whole screen is the frame.
+            LyricLineView(words: current.words, fontSize: fontSize, fillsScreen: true)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .allowsHitTesting(false)
+        } else {
+            lyricsColumn
+        }
+    }
+
+    private var lyricsColumn: some View {
         let lines = surrounding
         return VStack(spacing: geometry.size.height * 0.035) {
             if !lineLevel, let previous = lines.prev {
@@ -123,12 +209,11 @@ struct FullscreenLyricsView: View {
                     .lineLimit(1).minimumScaleFactor(0.5)
             }
         }
-        .shadow(color: .black.opacity(0.7), radius: 3, y: 1)
-        .shadow(color: .black.opacity(0.55), radius: 22)
+        .shadow(color: .black.opacity(0.75), radius: 7, y: 1)
         .padding(.horizontal, geometry.size.width * 0.07)
         .padding(.top, geometry.notchHeight)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(.easeInOut(duration: 0.35), value: appState.currentLine?.id)
+        .animation(.easeOut(duration: 0.12), value: appState.currentLine?.id)
     }
 
     // MARK: Controls
@@ -181,9 +266,23 @@ struct FullscreenLyricsView: View {
 
     private var controls: some View {
         VStack(spacing: 18) {
-            VStack(spacing: 2) {
-                Text(appState.currentTrack.title).font(.system(size: 17, weight: .semibold))
-                Text(appState.currentTrack.artist).font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.65))
+            HStack(spacing: 14) {
+                Button { toggleFold() } label: {
+                    CoverArt(track: appState.currentTrack, size: 56).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(folded ? "Bring the background back" : "Fold the background away")
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: ThumbFrameKey.self, value: proxy.frame(in: .named("fullscreen")))
+                })
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(appState.currentTrack.title).font(.system(size: 17, weight: .semibold))
+                    Text(appState.currentTrack.artist).font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.65))
+                    if appState.moodVisuals, !appState.currentTrack.lyrics.isEmpty {
+                        Text(mood.emotion.title).font(.system(size: 11, weight: .medium)).foregroundStyle(moodColor)
+                            .animation(.easeInOut(duration: 0.6), value: mood.emotion)
+                    }
+                }
             }
             .shadow(color: .black.opacity(0.6), radius: 8)
 
@@ -293,8 +392,14 @@ struct FullscreenLyricsView: View {
     private var settingsContent: some View {
         heading("Lyric size")
         Slider(value: $appState.lyricFontSize, in: 20...64).tint(accent)
-        heading("Lyrics ahead by \(String(format: "%.2f", appState.lyricLead)) s")
-        Slider(value: $appState.lyricLead, in: 0...0.8).tint(accent)
+        heading("Lyric timing: \(String(format: "%+.2f", appState.lyricTiming)) s")
+        Slider(value: $appState.lyricTiming, in: -0.6...0.6).tint(accent)
+        Text("Right shows words earlier, left later. Speaker or headphone delay found: \(String(format: "%.2f", appState.outputLatency)) s.")
+            .font(.system(size: 11)).foregroundStyle(.secondary)
+        if !appState.currentTrack.lyrics.isEmpty {
+            Text(appState.hasExactTiming ? "This song has real word-by-word timing." : "Only line timing exists for this song, so words are estimated.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
         heading("Backdrop darkness")
         Slider(value: $appState.backdropDim, in: 0...1).tint(accent)
         heading("Font")
@@ -303,6 +408,9 @@ struct FullscreenLyricsView: View {
                 chip(face.displayName, selected: appState.lyricTypeface == face.rawValue) { appState.lyricTypeface = face.rawValue }
             }
         }
+        Toggle("Show the feeling of the lyrics", isOn: $appState.moodVisuals).toggleStyle(.switch).font(.system(size: 13))
+        Text(appState.lyricsUnderstood ? "This song was read by Apple Intelligence on this Mac." : (LyricReader.isAvailable ? "Feelings are from word lists until Apple Intelligence has read this song." : "Feelings are from word lists. Turn on Apple Intelligence in System Settings for a deeper reading."))
+            .font(.system(size: 11)).foregroundStyle(.secondary)
         Toggle("Keep the screen awake", isOn: $appState.keepAwake).toggleStyle(.switch).font(.system(size: 13))
     }
 
